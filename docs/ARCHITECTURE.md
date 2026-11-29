@@ -18,7 +18,8 @@ their own cloud account. Code it writes runs in Quiet Robot Sandboxes.
                  │   Kip Check, for each action                                             │
                  │     1. fixed rules (code): risk level, data may not leave, money asks,    │
                  │        background may not send, blocked tools                             │
-                 │     2. isolated checker model: "do the owner's words cover this?"          │
+                 │     2. grounding (code): every recipient named by the owner or saved     │
+                 │     3. small decision model: "do the owner's words cover this?"          │
                  │        sees owner words + rules + action only; must quote; server         │
                  │        verifies quote; unsure = ask; local unsure → escalate to Claude    │
                  │          │                                                               │
@@ -41,7 +42,7 @@ page as "log altered at entry N".
 | File | What it does |
 |---|---|
 | `engine.ts` | The persisted loop. Saves the conversation after every step, so a run can wait hours for an OK and survive a restart. Holds tool calls per turn until every one has an answer, then sends all results back in one message. |
-| `checker.ts` | Kip Check: fixed rules, then the isolated checker model with the quote check. |
+| `checker.ts` | Kip Check: fixed rules, then the grounding check (every recipient must be named by the owner or be a saved contact), then the isolated decision model with the quote check. The decision model is small and fast (`deciderModel`, default `claude-haiku-5-5`, forced to answer through one strict `decide` call with thinking off); an unsure answer goes to the main model once, then to a person. |
 | `datarules.ts` | Per-client private data rules: `keep_local`, `redact` or `block`, plus whether each kind may leave the business. Pattern based on purpose: predictable and testable. |
 | `models.ts` | Cloud (Claude, default `claude-opus-5-5`, server-side fallbacks on) and local (any server that speaks the Anthropic Messages API: vLLM, Ollama, llama.cpp, LM Studio). |
 | `sandbox.ts` | Runs code in Quiet Robot Sandboxes: one sandbox per step, no internet, destroyed after. `local-dev` runs code on the host and is off unless a developer turns it on. |

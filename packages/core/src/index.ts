@@ -3,10 +3,10 @@
 export { createKip, loadConfig, type Kip, type KipConfig } from "./app.ts";
 export { createServer, gatewaySignature, GATEWAY_MAX_AGE_MS, type ServerOptions } from "./web/server.ts";
 export { Engine, type RunRow, type RunStatus } from "./engine.ts";
-export { Checker, DEFAULT_POLICY, quoteIsGenuine, TOOL_MODES, type ToolMode, type Policy, type Verdict } from "./checker.ts";
+export { Checker, DEFAULT_POLICY, quoteIsGenuine, recipientsOf, ungrounded, type ContactBook, TOOL_MODES, type ToolMode, type Policy, type Verdict } from "./checker.ts";
 export { DataRules, DEFAULT_RULES, type DataRule } from "./datarules.ts";
 export { Audit } from "./audit.ts";
-export { Models, type ModelConfig, type Route } from "./models.ts";
+export { Models, DEFAULT_CLOUD_MODEL, DEFAULT_DECIDER_MODEL, type ModelConfig, type Route } from "./models.ts";
 export { QuietRobotSandboxes, LocalDevRunner, sandboxFromEnv, type SandboxRunner } from "./sandbox.ts";
 export { askKip, toolAllowed, type Job, type JobInput } from "./jobs.ts";
 export { builtinTools, indexFolder, addDocument, type Mailer } from "./tools/builtin.ts";

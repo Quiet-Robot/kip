@@ -5,6 +5,19 @@ All notable changes to Kip are listed here. Kip follows
 
 ## Unreleased
 
+- **Kip Check decides more with code and less with AI.** Before any model is
+  asked, every email address and phone number an action goes to must appear
+  in your own words or in your saved contacts. A new recipient always waits
+  for a person.
+- **A small, fast model makes the remaining decisions.** Kip Check now asks
+  Claude Haiku first (`deciderModel` in `kip.config.json`). It must answer in
+  one fixed format, quoting your words. If it isn't sure, the main model is
+  asked once, and then a person.
+- The Activity page records how long each check took.
+- **A test set for Kip Check:** 130 fixed cases (asked-for actions, drafts sent
+  too early, the wrong person, planted instructions). `npm run eval:decide`
+  grades a decision model on them and fails if it allows anything it
+  shouldn't.
 - **Free plugins** for spreadsheets, documents, invoices, email and calendar
   ([setup guide](docs/PLUGINS.md)). Each is an MCP server that comes with Kip;
   turn one on with `"use"` in `kip.config.json`. `kip setup` turns on

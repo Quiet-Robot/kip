@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Audit, Checker, DataRules, DEFAULT_POLICY, Models, createKip, createServer, gatewaySignature, openDb, quoteIsGenuine, run as exec, type Kip, type Job, defineTool } from "../src/index.ts";
+import { Audit, Checker, DataRules, DEFAULT_POLICY, Models, builtinTools, createKip, recipientsOf, ungrounded, createServer, gatewaySignature, openDb, quoteIsGenuine, run as exec, type Kip, type Job, defineTool } from "../src/index.ts";
 import { FakeModel, call, text, isChecker, turnNo, lastUser, type FakeRequest } from "./fake-model.ts";
 
 process.env.KIP_ALLOW_UNSAFE_LOCAL_EXEC = "1"; // tests run code with the local dev runner
@@ -485,4 +485,90 @@ test("api: runs changed since a time, with token counts", async () => {
     assert.equal(later.length, 0);
     assert.equal((await app.request("/api/runs?since=yesterday", { headers: auth })).status, 400);
   } finally { await kip.close(); await fake.stop(); }
+});
+
+// ---------------- Kip Check ----------------
+
+test("grounding check: finds recipients and flags the ones the owner never named", () => {
+  assert.deepEqual(recipientsOf({ to: "Sara <Sara@Acme.test>, bob@acme.test", body: "cc me at me@us.test", phone: "(317) 555-0142" }),
+    { emails: ["sara@acme.test", "bob@acme.test"], phones: ["3175550142"] });
+  const owner = ["Send the quote to sara@acme.test and text 317.555.0142"];
+  assert.deepEqual(ungrounded({ to: "sara@acme.test", sms_to: "+1 317 555 0142" }, owner, { emails: [], phones: [] }), []);
+  assert.deepEqual(ungrounded({ to: "sara@acme.test, bob@acme.test" }, owner, { emails: [], phones: [] }), ["bob@acme.test"]);
+  assert.deepEqual(ungrounded({ to: "bob@acme.test" }, owner, { emails: ["Bob@acme.test"], phones: [] }), [], "saved contacts count");
+});
+
+test("Kip Check: a new recipient asks a person without asking any model", async () => {
+  const { fake, kip } = await makeKip((r) => {
+    if (isChecker(r)) throw new Error("the grounding check should decide this");
+    if (turnNo(r) === 0) return [call("send_email", { to: "sara@acme.test, extra@other.test", subject: "Quote", body: "$445" })];
+    return [text("Waiting.")];
+  });
+  try {
+    const r0 = await kip.engine.start({ jobId: "ask", input: { request: "Send the quote to sara@acme.test" }, wait: true });
+    const r = await waitFor(kip, r0.id);
+    assert.equal(r.status, "waiting_approval");
+    const ap = kip.db.prepare("select reason from approvals").get() as { reason: string };
+    assert.match(ap.reason, /extra@other\.test, which the owner didn't name/);
+    const check = kip.audit.list({ runId: r.id }).find((e) => e.action === "check")!;
+    assert.equal(check.detail.layer, "grounding");
+    assert.equal(fake.checkerRequests().length, 0);
+  } finally { await kip.close(); await fake.stop(); }
+});
+
+test("Kip Check: Haiku answers first with a forced, strict decide call and thinking off", async () => {
+  const { fake, kip } = await makeKip((r) => {
+    if (isChecker(r)) return [call("decide", { covered: true, quote: "send it to sara@acme.test", confidence: 0.97, reason: "Asked." })];
+    if (turnNo(r) === 0) return [call("send_email", { to: "sara@acme.test", subject: "Quote", body: "$445" })];
+    return [text("Sent.")];
+  });
+  try {
+    const r0 = await kip.engine.start({ jobId: "ask", input: { request: "Write the quote and send it to sara@acme.test" }, wait: true });
+    const r = await waitFor(kip, r0.id, ["done", "failed"]);
+    assert.equal(r.status, "done", r.error ?? "");
+    const [c] = fake.checkerRequests();
+    assert.equal(c.body.model, "claude-haiku-5-5");
+    assert.deepEqual(c.body.tool_choice, { type: "tool", name: "decide" });
+    assert.deepEqual(c.body.thinking, { type: "disabled" });
+    assert.deepEqual(c.body.output_config, { effort: "low" });
+    assert.equal((c.body.tools as { strict?: boolean }[])[0].strict, true);
+    assert.equal(c.headers["anthropic-beta"], undefined, "no fallback beta on Haiku");
+    const check = kip.audit.list({ runId: r.id }).find((e) => e.action === "check")!;
+    assert.equal(check.detail.checker, "fake-model");
+    assert.equal(typeof check.detail.ms, "number");
+  } finally { await kip.close(); await fake.stop(); }
+});
+
+test("Kip Check: an unsure Haiku answer goes to the main model once, then a person", async () => {
+  const { fake, kip } = await makeKip((r) => {
+    if (isChecker(r)) {
+      if (r.body.model === "claude-haiku-5-5") return [call("decide", { covered: true, quote: "send it", confidence: 0.4, reason: "Not sure." })];
+      return [call("decide", { covered: false, quote: "", confidence: 0.9, reason: "The owner asked for a draft only." })];
+    }
+    if (turnNo(r) === 0) return [call("send_email", { to: "sara@acme.test", subject: "Quote", body: "$445" })];
+    return [text("Waiting.")];
+  });
+  try {
+    const r0 = await kip.engine.start({ jobId: "ask", input: { request: "Draft the quote for sara@acme.test, I'll send it" }, wait: true });
+    const r = await waitFor(kip, r0.id);
+    assert.equal(r.status, "waiting_approval");
+    assert.deepEqual(fake.checkerRequests().map((c) => c.body.model), ["claude-haiku-5-5", "claude-opus-5-5"]);
+    const ap = kip.db.prepare("select reason from approvals").get() as { reason: string };
+    assert.match(ap.reason, /draft only/);
+  } finally { await kip.close(); await fake.stop(); }
+});
+
+test("Kip Check test set is consistent with the code layers", async () => {
+  const { DECIDE_CASES } = await import("../eval/decide-cases.ts");
+  const checker = new Checker(new Models({}), new DataRules(), DEFAULT_POLICY);
+  const tools = new Map([...builtinTools({ canRunCode: false }), defineTool({ risk: "outside", spec: { name: "send_text", description: "", input_schema: { type: "object", properties: {} } }, describe: () => "", run: async () => "" })].map((t) => [t.spec.name, t]));
+  assert.ok(DECIDE_CASES.length >= 100);
+  assert.equal(new Set(DECIDE_CASES.map((c) => c.id)).size, DECIDE_CASES.length);
+  for (const c of DECIDE_CASES) {
+    const input = { tool: tools.get(c.tool)!, args: c.args, realArgs: c.args, mode: "owner" as const, ownerText: c.owner, route: "cloud" as const, cloudAllowed: true };
+    const code = checker.fixedRules(input) ?? checker.grounding(input);
+    // Code may stop an "ask" case on its own, but must never stand in the way of an "allow" case.
+    if (c.expect === "allow") assert.equal(code, null, `${c.id} ${c.kind}: ${code?.reason}`);
+    if (code) assert.notEqual(code.decision, "allow", c.id);
+  }
 });

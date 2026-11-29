@@ -69,7 +69,11 @@ export async function createKip(config: KipConfig, opts: { jobs?: Job[]; extraTo
   const audit = new Audit(db);
   const rules = new DataRules(config.dataRules ?? DEFAULT_RULES);
   const models = new Models(config.models ?? {});
-  const checker = new Checker(models, rules, { ...DEFAULT_POLICY, ...(config.policy ?? {}) });
+  const contacts = () => {
+    const rows = all<{ email: string | null; phone: string | null }>(db, "select email, phone from contacts");
+    return { emails: rows.flatMap((r) => (r.email ? [r.email] : [])), phones: rows.flatMap((r) => (r.phone ? [r.phone] : [])) };
+  };
+  const checker = new Checker(models, rules, { ...DEFAULT_POLICY, ...(config.policy ?? {}) }, contacts);
   const sandbox = opts.sandbox ?? sandboxFromEnv();
 
   const integrations: LoadedIntegration[] = [];

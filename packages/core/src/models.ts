@@ -9,6 +9,11 @@
 //          data rules say must stay in the building.
 //
 // Both go through the official Anthropic SDK; the local one just has a baseURL.
+//
+// Kip Check (the action checker in checker.ts) asks its one typed question of
+// a small, fast model: Claude Haiku by default on the cloud route. A decider
+// turn on Haiku is forced to answer through the decide tool, with thinking
+// off and low effort, so it answers in a fraction of a second.
 import Anthropic from "@anthropic-ai/sdk";
 
 export type Route = "cloud" | "local";
@@ -25,6 +30,10 @@ export interface TurnRequest {
   tools: ToolSpec[];
   maxTokens?: number;
   effort?: "low" | "medium" | "high" | "xhigh" | "max";
+  /** Use this model instead of the route's default (e.g. the decider model). */
+  model?: string;
+  /** A Kip Check turn: the model must answer by calling this one tool. */
+  decideTool?: string;
 }
 
 export interface Turn {
@@ -33,12 +42,21 @@ export interface Turn {
   model: string;
   inputTokens: number;
   outputTokens: number;
+  /** How long the call took, in milliseconds. */
+  ms: number;
 }
 
 export interface ModelConfig {
-  cloud?: { model?: string; apiKey?: string; baseURL?: string; effort?: TurnRequest["effort"]; checkerEffort?: TurnRequest["effort"] };
-  local?: { model: string; baseURL: string; apiKey?: string };
+  cloud?: {
+    model?: string; apiKey?: string; baseURL?: string; effort?: TurnRequest["effort"]; checkerEffort?: TurnRequest["effort"];
+    /** The model Kip Check asks first. Default claude-haiku-5-5. Set it to the same as `model` to use one model for everything. */
+    deciderModel?: string;
+  };
+  local?: { model: string; baseURL: string; apiKey?: string; deciderModel?: string };
 }
+
+export const DEFAULT_CLOUD_MODEL = "claude-opus-5-5";
+export const DEFAULT_DECIDER_MODEL = "claude-haiku-5-5";
 
 export class Models {
   private cloudClient?: Anthropic;
@@ -61,21 +79,50 @@ export class Models {
   }
 
   name(route: Route) {
-    return route === "cloud" ? (this.config.cloud?.model ?? "claude-opus-5-5") : (this.config.local?.model ?? "none");
+    return route === "cloud" ? (this.config.cloud?.model ?? DEFAULT_CLOUD_MODEL) : (this.config.local?.model ?? "none");
+  }
+
+  /** The model Kip Check asks first on this route. */
+  deciderName(route: Route) {
+    return route === "cloud" ? (this.config.cloud?.deciderModel ?? DEFAULT_DECIDER_MODEL) : (this.config.local?.deciderModel ?? this.name("local"));
   }
 
   async turn(route: Route, req: TurnRequest): Promise<Turn> {
+    const started = performance.now();
     try {
-      return await this.rawTurn(route, req);
+      const t = await this.rawTurn(route, req);
+      return { ...t, ms: Math.round(performance.now() - started) };
     } catch (err) {
       throw new Error(plainError(route, err));
     }
   }
 
-  private async rawTurn(route: Route, req: TurnRequest): Promise<Turn> {
+  private async rawTurn(route: Route, req: TurnRequest): Promise<Omit<Turn, "ms">> {
     if (route === "cloud") {
       if (!this.cloudClient) throw new Error("No cloud model is set up for this install.");
-      const model = this.name("cloud");
+      const model = req.model ?? this.name("cloud");
+      if (req.decideTool && model.startsWith("claude-haiku")) {
+        // Kip Check on Haiku: one forced call to the decide tool, schema
+        // enforced (strict), thinking off, low effort. Haiku has no
+        // server-side fallback; a refusal or odd answer means a person decides.
+        const res = await this.cloudClient.messages.create({
+          model,
+          max_tokens: req.maxTokens ?? 1024,
+          system: req.system,
+          messages: req.messages,
+          tools: req.tools.map((t) => ({ ...t, strict: true })) as Anthropic.Tool[],
+          tool_choice: { type: "tool", name: req.decideTool },
+          thinking: { type: "disabled" },
+          output_config: { effort: "low" },
+        });
+        return {
+          content: res.content,
+          stopReason: res.stop_reason,
+          model: res.model,
+          inputTokens: res.usage.input_tokens,
+          outputTokens: res.usage.output_tokens,
+        };
+      }
       // Server-side fallbacks: if Claude declines on a policy ground, the API
       // retries on a fallback model inside the same call.
       const res = await this.cloudClient.beta.messages.create({
@@ -98,7 +145,7 @@ export class Models {
     }
     if (!this.localClient) throw new Error("No local model is set up for this install.");
     const res = await this.localClient.messages.create({
-      model: this.name("local"),
+      model: req.model ?? this.name("local"),
       max_tokens: req.maxTokens ?? 8000,
       system: req.system,
       messages: req.messages,

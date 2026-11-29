@@ -248,7 +248,7 @@ export class Engine {
       const verdict = await this.o.checker.check({ tool, args, realArgs, mode: r.mode, ownerText, route: r.route, cloudAllowed: r.route === "cloud" });
       this.o.audit.log("check", {
         tool: call.name, risk: tool.risk, decision: verdict.decision, layer: verdict.layer, reason: verdict.reason,
-        quote: verdict.quote, confidence: verdict.confidence, checker: verdict.checkerModel, args_hash: hashArgs(realArgs),
+        quote: verdict.quote, confidence: verdict.confidence, checker: verdict.checkerModel, ms: verdict.ms, args_hash: hashArgs(realArgs),
       }, { runId: r.id, actor: "checker" });
       if (verdict.decision === "allow") {
         const { text, isError } = await this.execute(r, tool, realArgs, ownerText);

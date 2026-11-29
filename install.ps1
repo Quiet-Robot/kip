@@ -56,7 +56,7 @@ try {
   $env:Path = "$nodeDir;$env:Path"
 
   # ---- 2. Kip ----
-  Write-Host "  Downloading Kip ($KipVersion)..."
+  if ($env:KIP_SOURCE) { Write-Host "  Using Kip from $($env:KIP_SOURCE)..." } else { Write-Host "  Downloading Kip ($KipVersion)..." }
   $kipZip = Join-Path $tmp 'kip.zip'
   if ($env:KIP_SOURCE) {
     if ($env:KIP_SOURCE -match '^https?://') { Invoke-WebRequest $env:KIP_SOURCE -OutFile $kipZip -UseBasicParsing } else { Copy-Item $env:KIP_SOURCE $kipZip }

@@ -57,7 +57,8 @@ export function gatewaySignature(secret: string, user64: string, ts: string, met
   return createHmac("sha256", secret).update(`${user64}.${ts}.${method.toUpperCase()}.${path}`).digest("base64url");
 }
 
-const OUTBOX_WORDS: Record<string, string> = { draft: "Draft", approved: "Approved, send it yourself", sent: "Sent", failed: "Didn't send" };
+type OutboxRow = { id: string; run_id: string | null; kind: string; to_addr: string | null; subject: string | null; body: string; status: string; sent_at: string | null; created_at: string };
+const OUTBOX_WORDS: Record<string, string> = { draft: "Draft, needs your OK", approved: "Approved, send it yourself", sent: "Sent", failed: "Didn't send" };
 const OUTBOX_PILL: Record<string, string> = { draft: "", approved: "waiting_approval", sent: "done", failed: "failed" };
 /** "2026-11-29T18:16:05.000Z" -> "Nov 29, 6:16 PM", in this computer's time zone. */
 const when = (iso: string) => {
@@ -269,6 +270,7 @@ export function createServer(kip: Kip, opts: ServerOptions) {
     const events = kip.audit.list({ runId: r.id, limit: 500 }).reverse();
     const approvals = all<ApprovalRow>(kip.db, "select * from approvals where run_id = ? order by created_at", r.id);
     const owner = JSON.parse(r.owner_text) as string[];
+    const drafts = all<OutboxRow>(kip.db, "select * from outbox where run_id = ? order by created_at", r.id);
     return render(c, r.title, "/runs", html`
       <p class="small muted"><a href="/runs">Work</a> / ${kip.engine.job(r.job)?.name ?? r.job}</p>
       <h1>${r.title}</h1>
@@ -278,13 +280,14 @@ export function createServer(kip: Kip, opts: ServerOptions) {
           `started ${when(r.created_at)}`,
         ].filter(Boolean).join(" · ")}</p>
       ${approvals.filter((a) => a.status === "pending").map(approvalCard)}
+      ${drafts.length ? html`<h2>${drafts.some((o) => o.status === "draft") ? "Ready for your OK" : "What Kip wrote"}</h2>${drafts.map((o) => draftCard(o, `/runs/${r.id}`))}` : ""}
       ${r.result ? html`<div class="card"><b>Kip's summary</b><div style="margin-top:6px">${md(r.result)}</div></div>` : ""}
       ${r.error ? html`<div class="card"><b>Why it stopped</b><p>${r.error}</p></div>` : ""}
-      ${r.status === "done" ? html`<form method="post" action="/runs/${r.id}/reply" class="card"><label>Reply to Kip</label><textarea name="text" placeholder="Looks good, send it." required></textarea><p><button class="btn">Send</button></p></form>` : ""}
+      ${r.status === "done" ? html`<form method="post" action="/runs/${r.id}/reply" class="card" id="reply"><label for="reply-text">${drafts.length ? "Want changes? Tell Kip" : "Reply to Kip"}</label><textarea id="reply-text" name="text" placeholder="${drafts.length ? "Make it shorter, or offer Friday instead." : "Ask a follow-up, or tell Kip what to do next."}" required></textarea><p><button class="btn">Send to Kip</button></p></form>` : ""}
       ${r.status === "running" || r.status === "waiting_approval" ? html`<form method="post" action="/runs/${r.id}/stop" class="inline"><button class="btn light">Stop this</button></form>` : ""}
       <h2>What was asked</h2>${owner.map((t) => html`<div class="card"><div class="result">${t}</div></div>`)}
       <h2>What Kip did</h2>${events.length ? events.map(stepLine) : html`<p class="empty">Nothing yet.</p>`}
-      ${r.input_tokens + r.output_tokens ? html`<p class="small muted">AI used for this work: ${(r.input_tokens + r.output_tokens).toLocaleString("en-US")} tokens${r.route === "local" ? ", on this machine" : ""}.</p>` : ""}`,
+      ${r.input_tokens + r.output_tokens && kip.config.showUsage !== false && !kip.config.demo ? html`<p class="small muted">AI used for this work: ${(r.input_tokens + r.output_tokens).toLocaleString("en-US")} tokens${r.route === "local" ? ", on this machine" : ""}.</p>` : ""}`,
       r.status === "running" ? 3 : undefined);
   });
   app.post("/runs/:id/reply", async (c) => {
@@ -314,16 +317,25 @@ export function createServer(kip: Kip, opts: ServerOptions) {
 
   // ----- outbox, contacts, notes -----
   app.get("/outbox", (c) => {
-    const rows = all<{ id: string; kind: string; to_addr: string; subject: string; body: string; status: string; created_at: string; run_id: string }>(kip.db, "select * from outbox order by created_at desc limit 100");
+    const rows = all<OutboxRow>(kip.db, "select * from outbox order by created_at desc limit 100");
     return render(c, "Outbox", "/outbox", html`<h1>Outbox</h1><p class="lead">Drafts Kip wrote, and messages you approved.</p>
-      ${rows.length ? rows.map((o) => html`<div class="card"><div class="row"><span class="pill ${OUTBOX_PILL[o.status] ?? ""}">${OUTBOX_WORDS[o.status] ?? o.status}</span><span class="small muted" style="flex:1">${when(o.created_at)} · <a href="/runs/${o.run_id}">see the work</a></span></div>
-        ${emailPreview({ from: fromLine(), to: o.to_addr, subject: o.subject, body: o.body })}
-        ${o.status === "approved" ? html`<form method="post" action="/outbox/${o.id}/sent" class="inline"><button class="btn light">I sent it</button></form>` : ""}</div>`) : html`<p class="empty">Empty.</p>`}`);
+      ${rows.length ? rows.map((o) => draftCard(o, "/outbox")) : html`<p class="empty">Empty.</p>`}`);
   });
-  app.post("/outbox/:id/sent", (c) => {
+  // Only back to a page of this app: the work page a draft came from, or the Outbox.
+  const backTo = (v: unknown) => (typeof v === "string" && /^\/(runs\/[\w-]+|outbox)$/.test(v) ? v : "/outbox");
+  app.post("/outbox/:id/send", async (c) => {
+    const b = await c.req.parseBody();
+    const back = backTo(b.back);
+    const changes = { to: typeof b.to === "string" ? b.to : undefined, subject: typeof b.subject === "string" ? b.subject : undefined, body: typeof b.body === "string" ? b.body : undefined };
+    const res = await kip.engine.sendDraft(c.req.param("id"), who(c)!, changes);
+    if (!res.ok) return render(c, "Not sent", "/outbox", html`<h1>Not sent</h1><div class="card"><p>${res.message}</p></div><p><a class="btn light" href="${back}">Back</a></p>`, undefined, 409);
+    return c.redirect(back);
+  });
+  app.post("/outbox/:id/sent", async (c) => {
+    const b = await c.req.parseBody();
     exec(kip.db, "update outbox set status='sent', sent_at=? where id=? and status='approved'", now(), c.req.param("id"));
     kip.audit.log("outbox.sent_by_hand", { id: c.req.param("id") }, { actor: `person:${who(c)}` });
-    return c.redirect("/outbox");
+    return c.redirect(backTo(b.back));
   });
   app.get("/contacts", (c) => {
     const rows = all<{ id: string; name: string; email: string; phone: string; company: string; status: string; notes: string; last_contact_at: string }>(kip.db, "select * from contacts order by name");
@@ -425,6 +437,22 @@ export function createServer(kip: Kip, opts: ServerOptions) {
         <button class="btn light" name="decision" value="deny">${v.no}</button>
         <input name="note" placeholder="Anything to tell Kip? (optional)" aria-label="Note for Kip"></div></form>
       <div class="small muted ask-for">For: <a href="/runs/${a.run_id}">${r?.title ?? a.run_id}</a></div></div>`;
+  }
+  /** One email Kip wrote, with what you can do with it next. */
+  function draftCard(o: OutboxRow, back: string) {
+    const onOutbox = back === "/outbox";
+    return html`<div class="card${o.status === "draft" ? " ask" : ""}"><div class="row"><span class="pill ${OUTBOX_PILL[o.status] ?? ""}">${OUTBOX_WORDS[o.status] ?? o.status}</span><span class="small muted" style="flex:1">${when(o.created_at)}${onOutbox && o.run_id ? html` · <a href="/runs/${o.run_id}">see the work</a>` : ""}</span></div>
+      ${emailPreview({ from: fromLine(), to: o.to_addr ?? "", subject: o.subject ?? "", body: o.body })}
+      ${o.status === "draft" && o.kind === "email" ? html`<form method="post" action="/outbox/${o.id}/send"><input type="hidden" name="back" value="${back}">
+        <details class="change"><summary>Change something first</summary>
+          <label>To</label><input name="to" value="${o.to_addr ?? ""}">
+          <label>Subject</label><input name="subject" value="${o.subject ?? ""}">
+          <label>Message</label><textarea name="body">${o.body}</textarea>
+          <p class="small muted">You can use **bold** and lines starting with - for bullets. Your changes are used when you press “Approve and send”.</p></details>
+        <div class="ask-actions"><button class="btn go">Approve and send</button>${onOutbox ? "" : html`<a class="btn light" href="#reply">Ask Kip to change it</a>`}</div></form>` : ""}
+      ${o.status === "approved" ? html`<p class="small">Approved. No email account is connected here, so it waits in the <a href="/outbox">Outbox</a> for you to send from your own email.</p>
+        <div class="ask-actions"><form method="post" action="/outbox/${o.id}/sent" class="inline"><input type="hidden" name="back" value="${back}"><button class="btn light">I sent it</button></form>${onOutbox ? "" : html`<a class="btn light" href="/">Start another job</a>`}</div>` : ""}
+      ${o.status === "sent" ? html`<p class="small">Sent${o.sent_at ? ` ${when(o.sent_at)}` : ""}.</p>` : ""}</div>`;
   }
   /** Who emails come from: the email plugin's address and name, else the business name. */
   function fromLine() {

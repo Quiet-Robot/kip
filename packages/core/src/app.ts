@@ -38,6 +38,8 @@ export interface KipConfig {
    * AI model; "live" means the demo is using Claude with your API key.
    */
   demo?: boolean | "scripted" | "live";
+  /** Show how much AI each piece of work used. On by default; a public demo turns it off. */
+  showUsage?: boolean;
 }
 
 export interface Kip {

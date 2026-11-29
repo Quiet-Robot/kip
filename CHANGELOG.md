@@ -14,6 +14,10 @@ All notable changes to Kip are listed here. Kip follows
   one fixed format, quoting your words. If it isn't sure, the main model is
   asked once, and then a person.
 - The Activity page records how long each check took.
+- **A test set for Kip Check:** 130 fixed cases (asked-for actions, drafts sent
+  too early, the wrong person, planted instructions). `npm run eval:decide`
+  grades a decision model on them and fails if it allows anything it
+  shouldn't.
 
 ## 0.1.0 (2026-11-29)
 

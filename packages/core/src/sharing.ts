@@ -54,6 +54,7 @@ export interface CheckedInput {
 
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 const PHONE = /(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{3}\)|\d{3})[\s.-]?\d{3}[\s.-]?\d{4}\b/g;
+const GREETING = /\b(Hi|Hello|Hey|Dear|Thanks|Thank you|Cheers|Regards|Best|Sincerely|Morning|Good morning|Good afternoon)(,?\s+)([A-Z][a-z'-]+)\b/g;
 const MAX_STRING = 2000;
 const MAX_RECORD_BYTES = 32 * 1024;
 const MAX_QUEUED = 5000;
@@ -98,6 +99,8 @@ export class Scrubber {
     out = out.replace(EMAIL, (m) => this.token("EMAIL", m));
     out = out.replace(PHONE, (m) => this.token("PHONE", m.replace(/\D/g, "").slice(-10)));
     if (this.business.trim().length >= 3) out = out.split(this.business).join("[BUSINESS]");
+    // Names Kip doesn't know yet, in greetings and sign-offs: "Hi Sara," "Thanks, Tom".
+    out = out.replace(GREETING, (_m, g: string, sep: string, name: string) => `${g}${sep}${this.token("NAME", name)}`);
     for (const n of this.names) {
       const re = new RegExp(`\\b${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "gi");
       out = out.replace(re, (m) => this.token("NAME", m));

@@ -42,6 +42,7 @@ test("sharing: personal data is replaced the same way everywhere in a record", (
   assert.equal(owner, "Email [EMAIL_1] ([PHONE_1]) for [NAME_2] at [NAME_1]. Her SSN is [SSN_1]. - [BUSINESS]");
   assert.equal(action.to, "[EMAIL_1]", "the same address gets the same placeholder");
   assert.equal(action.body, "Hi [NAME_3], call [PHONE_1].");
+  assert.equal(s.text("Hello Marco, thanks! Regards, Jamal"), "Hello [NAME_4], thanks! Regards, [NAME_5]", "names in greetings and sign-offs are caught too");
 });
 
 test("sharing: off unless both the address and the key are set", () => {

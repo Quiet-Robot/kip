@@ -23,7 +23,7 @@ Before a record is saved for sending, Kip replaces on your own machine:
 | Private data your [data rules](../README.md) find (Social Security, card and bank numbers, passwords, health record numbers, and any rules you added) | `[SSN_1]`, `[CARD_1]`, ... |
 | Email addresses | `[EMAIL_1]`, ... |
 | Phone numbers | `[PHONE_1]`, ... |
-| Names and companies of your saved contacts | `[NAME_1]`, ... |
+| Names and companies of your saved contacts, and names after a greeting or sign-off ("Hi Sara", "Thanks, Tom") | `[NAME_1]`, ... |
 | Your business name | `[BUSINESS]` |
 
 The same value gets the same placeholder within one record, so the record

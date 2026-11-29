@@ -24,6 +24,7 @@ import { simpleParser, type AddressObject, type ParsedMail } from "mailparser";
 import nodemailer, { type SendMailOptions } from "nodemailer";
 import { z } from "zod";
 import { action, defineIntegration } from "@quietrobot/kip-integrations";
+import { markdownToEmailHtml, markdownToText } from "@quietrobot/kip-integrations/markdown";
 import { ensureFolder, safePath, shown } from "./lib/files.ts";
 
 const PROVIDERS: Record<string, { imap: [string, number]; smtp: [string, number] }> = {
@@ -232,7 +233,8 @@ await defineIntegration({
         const toList = validList(to);
         const ccList = cc ? validList(cc) : [];
         const files = attachmentFiles(attachments);
-        const info = await send({ to: toList, cc: ccList, subject, text: body, attachments: files });
+        // Sent as plain text plus the same words formatted, as the owner saw them in the preview.
+        const info = await send({ to: toList, cc: ccList, subject, text: markdownToText(body), html: markdownToEmailHtml(body), attachments: files });
         return `Sent to ${[...toList, ...ccList].join(", ")}${files.length ? ` with ${files.map((f) => f.filename).join(", ")}` : ""}. (${info.messageId})`;
       },
     }),
@@ -256,8 +258,10 @@ await defineIntegration({
         const subject = /^re:/i.test(m.subject ?? "") ? m.subject! : `Re: ${m.subject ?? ""}`.trim();
         const refs = [...(Array.isArray(m.references) ? m.references : m.references ? [m.references] : []), ...(m.messageId ? [m.messageId] : [])];
         const quoted = (m.text ?? "").trim().split("\n").slice(0, 60).map((l) => `> ${l}`).join("\n");
-        const text = `${body}\n\nOn ${day(m.date)}, ${who(m.from)} wrote:\n${quoted}`;
-        await send({ to: toList, subject, text, inReplyTo: m.messageId, references: refs, attachments: files });
+        const intro = `On ${day(m.date)}, ${who(m.from)} wrote:`;
+        const text = `${markdownToText(body)}\n\n${intro}\n${quoted}`;
+        const html = markdownToEmailHtml(body, { intro, text: (m.text ?? "").trim().split("\n").slice(0, 60).join("\n") });
+        await send({ to: toList, subject, text, html, inReplyTo: m.messageId, references: refs, attachments: files });
         await c.messageFlagsAdd(String(uid), ["\\Answered", "\\Seen"], { uid: true }).catch(() => undefined);
         return `Replied to ${toList.join(", ")}: "${subject}".`;
       }),

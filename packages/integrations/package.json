@@ -5,7 +5,8 @@
   "description": "Integration kit for Kip: helpers for building a client's custom integration as an MCP server, plus examples.",
   "license": "Apache-2.0",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./markdown": "./src/markdown.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

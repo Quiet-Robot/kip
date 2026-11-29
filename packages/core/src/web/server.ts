@@ -11,6 +11,7 @@ import type { Kip } from "../app.ts";
 import { all, one, run as exec, now } from "../db.ts";
 import type { RunRow } from "../engine.ts";
 import { html, page, type Html } from "./html.ts";
+import { editableFields, emailPreview, md, presentAction } from "./present.ts";
 import { TOOL_MODES, type ToolMode } from "../checker.ts";
 import { clip as clipText, type Risk } from "../tools/types.ts";
 
@@ -49,6 +50,14 @@ export const GATEWAY_MAX_AGE_MS = 60_000;
 export function gatewaySignature(secret: string, user64: string, ts: string, method: string, path: string) {
   return createHmac("sha256", secret).update(`${user64}.${ts}.${method.toUpperCase()}.${path}`).digest("base64url");
 }
+
+const OUTBOX_WORDS: Record<string, string> = { draft: "Draft", approved: "Approved, send it yourself", sent: "Sent", failed: "Didn't send" };
+const OUTBOX_PILL: Record<string, string> = { draft: "", approved: "waiting_approval", sent: "done", failed: "failed" };
+/** "2026-11-29T18:16:05.000Z" -> "Nov 29, 6:16 PM", in this computer's time zone. */
+const when = (iso: string) => {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso.slice(0, 16).replace("T", " ") : d.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+};
 
 const STATUS_WORDS: Record<string, string> = {
   running: "working", waiting_approval: "needs your OK", done: "done", failed: "didn't finish", stopped: "stopped",
@@ -236,16 +245,17 @@ export function createServer(kip: Kip, opts: ServerOptions) {
       <h1>${r.title}</h1>
       <p class="lead"><span class="pill ${r.status}">${STATUS_WORDS[r.status]}</span> · ${[
           r.mode === "background" ? "started automatically" : "asked by a person",
-          kip.config.demo && kip.config.demo !== "live" ? "scripted demo answers" : r.input_tokens + r.output_tokens === 0 ? "" : r.route === "local" ? "answered on this machine" : "answered by Claude",
-          r.input_tokens + r.output_tokens ? `${r.input_tokens + r.output_tokens} tokens` : "",
+          kip.config.demo && kip.config.demo !== "live" ? "scripted demo answers" : "",
+          `started ${when(r.created_at)}`,
         ].filter(Boolean).join(" · ")}</p>
       ${approvals.filter((a) => a.status === "pending").map(approvalCard)}
-      ${r.result ? html`<div class="card"><b>Kip's summary</b><div class="result">${r.result}</div></div>` : ""}
+      ${r.result ? html`<div class="card"><b>Kip's summary</b><div style="margin-top:6px">${md(r.result)}</div></div>` : ""}
       ${r.error ? html`<div class="card"><b>Why it stopped</b><p>${r.error}</p></div>` : ""}
       ${r.status === "done" ? html`<form method="post" action="/runs/${r.id}/reply" class="card"><label>Reply to Kip</label><textarea name="text" placeholder="Looks good, send it." required></textarea><p><button class="btn">Send</button></p></form>` : ""}
       ${r.status === "running" || r.status === "waiting_approval" ? html`<form method="post" action="/runs/${r.id}/stop" class="inline"><button class="btn light">Stop this</button></form>` : ""}
       <h2>What was asked</h2>${owner.map((t) => html`<div class="card"><div class="result">${t}</div></div>`)}
-      <h2>What Kip did</h2>${events.length ? events.map(stepLine) : html`<p class="empty">Nothing yet.</p>`}`,
+      <h2>What Kip did</h2>${events.length ? events.map(stepLine) : html`<p class="empty">Nothing yet.</p>`}
+      ${r.input_tokens + r.output_tokens ? html`<p class="small muted">AI used for this work: ${(r.input_tokens + r.output_tokens).toLocaleString("en-US")} tokens${r.route === "local" ? ", on this machine" : ""}.</p>` : ""}`,
       r.status === "running" ? 3 : undefined);
   });
   app.post("/runs/:id/reply", async (c) => {
@@ -261,7 +271,7 @@ export function createServer(kip: Kip, opts: ServerOptions) {
     const past = all<ApprovalRow>(kip.db, "select * from approvals where status != 'pending' order by coalesce(decided_at, created_at) desc limit 50");
     return render(c, "Needs your OK", "/approvals", html`<h1>Needs your OK</h1><p class="lead">Kip pauses here before anything important. Nothing below has happened yet.</p>
       ${pending.length ? pending.map(approvalCard) : html`<p class="empty">All clear.</p>`}
-      <h2>Decided</h2><table><tr><th>When</th><th>What</th><th>Decision</th><th>By</th></tr>
+      <h2>Decided</h2>${past.length ? "" : html`<p class="empty">Nothing decided yet.</p>`}<table${past.length ? "" : " hidden"}><tr><th>When</th><th>What</th><th>Decision</th><th>By</th></tr>
       ${past.map((a) => html`<tr><td class="small">${(a.decided_at ?? a.created_at).slice(0, 16).replace("T", " ")}</td><td>${a.summary}</td><td>${a.status === "used" ? "approved" : a.status}</td><td>${a.decided_by ?? ""}</td></tr>`)}</table>`);
   });
   app.post("/approvals/:id", async (c) => {
@@ -277,8 +287,8 @@ export function createServer(kip: Kip, opts: ServerOptions) {
   app.get("/outbox", (c) => {
     const rows = all<{ id: string; kind: string; to_addr: string; subject: string; body: string; status: string; created_at: string; run_id: string }>(kip.db, "select * from outbox order by created_at desc limit 100");
     return render(c, "Outbox", "/outbox", html`<h1>Outbox</h1><p class="lead">Drafts Kip wrote, and messages you approved.</p>
-      ${rows.length ? rows.map((o) => html`<div class="card"><div class="row"><b style="flex:1">${o.subject}</b><span class="pill">${o.status}</span></div>
-        <div class="small muted">To ${o.to_addr} · ${o.created_at.slice(0, 16).replace("T", " ")} · <a href="/runs/${o.run_id}">from this work</a></div><pre>${o.body}</pre>
+      ${rows.length ? rows.map((o) => html`<div class="card"><div class="row"><span class="pill ${OUTBOX_PILL[o.status] ?? ""}">${OUTBOX_WORDS[o.status] ?? o.status}</span><span class="small muted" style="flex:1">${when(o.created_at)} · <a href="/runs/${o.run_id}">see the work</a></span></div>
+        ${emailPreview({ from: fromLine(), to: o.to_addr, subject: o.subject, body: o.body })}
         ${o.status === "approved" ? html`<form method="post" action="/outbox/${o.id}/sent" class="inline"><button class="btn light">I sent it</button></form>` : ""}</div>`) : html`<p class="empty">Empty.</p>`}`);
   });
   app.post("/outbox/:id/sent", (c) => {
@@ -367,17 +377,34 @@ export function createServer(kip: Kip, opts: ServerOptions) {
   function approvalCard(a: ApprovalRow) {
     const r = kip.engine.getRun(a.run_id);
     const args = JSON.parse(a.args) as Record<string, unknown>;
-    const editable = Object.entries(args).filter((e): e is [string, string] => typeof e[1] === "string" && !/(^|_)(id|token)$/.test(e[0]));
-    return html`<div class="card ask"><b>${a.summary}</b>
-      <div class="small muted">For: <a href="/runs/${a.run_id}">${r?.title ?? a.run_id}</a> · Why Kip is asking: ${a.reason}</div>
-      <table class="small">${Object.entries(args).filter(([k]) => k !== "body").map(([k, v]) => html`<tr><th style="width:120px">${k.replace(/_/g, " ")}</th><td>${typeof v === "string" ? v : JSON.stringify(v)}</td></tr>`)}</table>
-      ${typeof args.body === "string" ? html`<pre>${args.body}</pre>` : ""}
+    const v = presentAction(a.tool, args, a.summary, { from: fromLine() });
+    const edits = editableFields(args);
+    return html`<div class="card ask"><div class="ask-kind">${v.kind} · needs your OK</div>
+      <div class="ask-q"><b>${v.question}</b></div>
+      <p class="ask-why"><b>Why Kip is asking:</b> ${a.reason}</p>
+      ${v.email ? emailPreview(v.email) : ""}
+      ${v.details.length ? html`<dl class="facts">${v.details.map(([k, val]) => html`<dt>${k}</dt><dd>${val}</dd>`)}</dl>` : ""}
+      ${v.where ? html`<p class="small muted">${v.where}</p>` : ""}
       <form method="post" action="/approvals/${a.id}"><input type="hidden" name="back" value="/runs/${a.run_id}">
-        ${editable.length ? html`<details class="change"><summary>Change it</summary>
-          ${editable.map(([k, v]) => html`<label>${k.replace(/_/g, " ")}</label>${v.includes("\n") || v.length > 80 ? html`<textarea name="edit_${k}">${v}</textarea>` : html`<input name="edit_${k}" value="${v}">`}`)}
-          <p class="small muted">Your changes are used when you press Approve.</p></details>` : ""}
-        <div class="row"><input name="note" placeholder="Note for Kip (optional)"><button class="btn go" name="decision" value="approve">Approve</button>
-        <button class="btn light" name="decision" value="deny">Decline</button></div></form></div>`;
+        ${edits.length ? html`<details class="change"><summary>Change something first</summary>
+          ${edits.map((f) => html`<label>${f.label}</label>${f.long ? html`<textarea name="edit_${f.key}">${f.value}</textarea>` : html`<input name="edit_${f.key}" value="${f.value}">`}`)}
+          <p class="small muted">${v.email ? "You can use **bold** and lines starting with - for bullets. " : ""}Your changes are used when you press “${v.yes}”.</p></details>` : ""}
+        <div class="ask-actions"><button class="btn go" name="decision" value="approve">${v.yes}</button>
+        <button class="btn light" name="decision" value="deny">${v.no}</button>
+        <input name="note" placeholder="Anything to tell Kip? (optional)" aria-label="Note for Kip"></div></form>
+      <div class="small muted ask-for">For: <a href="/runs/${a.run_id}">${r?.title ?? a.run_id}</a></div></div>`;
+  }
+  /** Who emails come from: the email plugin's address and name, else the business name. */
+  function fromLine() {
+    const cfg = kip.config.integrations?.find((i) => i.use === "email" || i.env?.EMAIL_ADDRESS);
+    const val = (k: string) => {
+      const x = cfg?.env?.[k];
+      const m = x ? /^\$\{(\w+)\}$/.exec(x) : null;
+      return (m ? process.env[m[1]] : x)?.trim() ?? "";
+    };
+    const address = val("EMAIL_ADDRESS");
+    const name = val("EMAIL_FROM_NAME") || business;
+    return address ? `${name} <${address}>` : name;
   }
   function runTable(rows: RunRow[]) {
     if (!rows.length) return html`<p class="empty">Nothing yet. Pick a job above.</p>`;

@@ -11,6 +11,7 @@
     "@anthropic-ai/sdk": "^1.14.0",
     "@hono/node-server": "^2.1.11",
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "@quietrobot/kip-integrations": "0.1.0",
     "hono": "^4.13.23",
     "mammoth": "^1.13.0",
     "unpdf": "^2.2.3",

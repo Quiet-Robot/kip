@@ -9,10 +9,16 @@
     "docx": "^9.16.2",
     "docxtemplater": "^3.71.1",
     "exceljs": "^4.4.0",
+    "imapflow": "^2.12.2",
+    "mailparser": "^3.15.0",
     "mammoth": "^1.13.0",
+    "nodemailer": "^10.6.1",
     "pdf-lib": "^1.17.1",
     "pizzip": "^3.3.0",
     "unpdf": "^2.2.3",
     "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/nodemailer": "^8.0.2"
   }
 }

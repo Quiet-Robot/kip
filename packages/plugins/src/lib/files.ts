@@ -9,6 +9,11 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } 
 export function folderFromEnv(name: string, what: string): string {
   const value = process.env[name];
   if (!value) throw new Error(`Set ${name} to the folder with your ${what}.`);
+  return ensureFolder(value);
+}
+
+/** Makes the folder if needed and returns its real path. */
+export function ensureFolder(value: string): string {
   const root = resolve(value);
   mkdirSync(root, { recursive: true });
   return realpathSync(root);

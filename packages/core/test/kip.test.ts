@@ -356,6 +356,43 @@ test("web app: sign in, see the approval card, approve it", async () => {
   } finally { await kip.close(); await fake.stop(); }
 });
 
+test("a draft can be approved, with changes, right from the work page, and still can't send private data", async () => {
+  const { fake, kip } = await makeKip((r) => {
+    if (isChecker(r)) return [call("decide", { covered: false, quote: "", confidence: 0.9, reason: "Only a draft was asked for." })];
+    const t = turnNo(r);
+    if (t === 0) return [call("draft_email", { to: "rkim@example.test", subject: "Your toilet", body: "Hi Robert,\n\n- **Covered:** yes" }), call("draft_email", { to: "a@b.test", subject: "Card", body: "Card 4111 1111 1111 1111" })];
+    return [text("Drafted **two** emails.")];
+  });
+  try {
+    const app = createServer(kip, { password: "correct horse" });
+    const ok = await app.request("/login", { method: "POST", body: new URLSearchParams({ name: "Dana", password: "correct horse" }) });
+    const cookie = ok.headers.get("set-cookie")!.split(";")[0];
+    const r0 = await kip.engine.start({ jobId: "ask", input: { request: "Draft a reply to rkim@example.test" }, wait: true });
+    const [good, leaky] = kip.db.prepare("select id from outbox order by rowid").all() as { id: string }[];
+    const page = await (await app.request(`/runs/${r0.id}`, { headers: { cookie } })).text();
+    assert.match(page, /Ready for your OK/);
+    assert.match(page, /<dt>To<\/dt><dd>rkim@example.test<\/dd>/);
+    assert.match(page, /<li><strong>Covered:<\/strong> yes<\/li>/);
+    assert.match(page, />Approve and send<\/button>/);
+    assert.match(page, /Want changes\? Tell Kip/);
+    // Approve with a changed subject: the change is what goes out.
+    const sent = await app.request(`/outbox/${good.id}/send`, { method: "POST", headers: { cookie }, body: new URLSearchParams({ back: `/runs/${r0.id}`, subject: "Your toilet is covered" }) });
+    assert.equal(sent.status, 302);
+    assert.equal(sent.headers.get("location"), `/runs/${r0.id}`);
+    const row = kip.db.prepare("select status, subject, to_addr from outbox where id = ?").get(good.id) as { status: string; subject: string; to_addr: string };
+    assert.deepEqual({ ...row }, { status: "approved", subject: "Your toilet is covered", to_addr: "rkim@example.test" });
+    // Once only.
+    assert.equal((await kip.engine.sendDraft(good.id, "Dana")).ok, false);
+    // The fixed rules still apply to a person's approval.
+    const blocked = await app.request(`/outbox/${leaky.id}/send`, { method: "POST", headers: { cookie }, body: new URLSearchParams({ back: "https://evil.test/" }) });
+    assert.equal(blocked.status, 409);
+    assert.match(await blocked.text(), /Not sent/);
+    assert.equal((kip.db.prepare("select status from outbox where id = ?").get(leaky.id) as { status: string }).status, "draft");
+    const after = await (await app.request(`/runs/${r0.id}`, { headers: { cookie } })).text();
+    assert.match(after, /Approved\. No email account is connected here/);
+  } finally { await kip.close(); await fake.stop(); }
+});
+
 let tickets = "";
 before(() => { tickets = join(mkdtempSync(join(tmpdir(), "kip-t-")), "tickets.json"); });
 after(() => undefined);
@@ -659,6 +696,26 @@ test("Kip Check: an unsure Haiku answer goes to the main model once, then a pers
     assert.deepEqual(fake.checkerRequests().map((c) => c.body.model), ["claude-haiku-5-5", "claude-opus-5-5"]);
     const ap = kip.db.prepare("select reason from approvals").get() as { reason: string };
     assert.match(ap.reason, /draft only/);
+  } finally { await kip.close(); await fake.stop(); }
+});
+
+test("Haiku by default: main turns skip the fallback beta, and an unsure Kip Check goes straight to a person", async () => {
+  const fake = await new FakeModel((r) => {
+    if (isChecker(r)) return [call("decide", { covered: true, quote: "send it", confidence: 0.4, reason: "Not sure." })];
+    if (turnNo(r) === 0) return [call("send_email", { to: "sara@acme.test", subject: "Quote", body: "$445" })];
+    return [text("Waiting.")];
+  }).start();
+  const kip = await createKip({ business: { name: "Test Plumbing Co" }, documents: docsDir, models: { cloud: { baseURL: fake.url, apiKey: "test" } } }, { dbPath: ":memory:" });
+  try {
+    assert.equal(kip.models.name("cloud"), "claude-haiku-5-5");
+    const r0 = await kip.engine.start({ jobId: "ask", input: { request: "Draft the quote for sara@acme.test, I'll send it" }, wait: true });
+    const r = await waitFor(kip, r0.id);
+    assert.equal(r.status, "waiting_approval");
+    const [h] = fake.helperRequests();
+    assert.equal(h.body.model, "claude-haiku-5-5");
+    assert.equal(h.headers["anthropic-beta"], undefined, "no fallback beta on Haiku");
+    assert.equal(h.body.fallbacks, undefined);
+    assert.deepEqual(fake.checkerRequests().map((c) => c.body.model), ["claude-haiku-5-5"]);
   } finally { await kip.close(); await fake.stop(); }
 });
 

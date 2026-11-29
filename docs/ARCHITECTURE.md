@@ -48,7 +48,7 @@ page as "log altered at entry N".
 | `calibration.ts` | Compares a model's stated confidence with how often it was right (buckets, calibration error, Brier score, safe threshold). Used by `npm run eval:decide`. |
 | `sharing.ts` | Optional, off by default: queues each Kip Check decision with what the person did, replaces personal data first, and sends batches to Quiet Robot's write-only collection address (`KIP_SHARE_URL`, `KIP_SHARE_TOKEN`; docs/SHARING.md). |
 | `datarules.ts` | Per-client private data rules: `keep_local`, `redact` or `block`, plus whether each kind may leave the business. Pattern based on purpose: predictable and testable. |
-| `models.ts` | Cloud (Claude, default `claude-opus-5-5`, server-side fallbacks on) and local (any server that speaks the Anthropic Messages API: vLLM, Ollama, llama.cpp, LM Studio). |
+| `models.ts` | Cloud (Claude, default `claude-haiku-5-5`; server-side fallbacks on for Sonnet and Opus) and local (any server that speaks the Anthropic Messages API: vLLM, Ollama, llama.cpp, LM Studio). |
 | `sandbox.ts` | Runs code in Quiet Robot Sandboxes: one sandbox per step, no internet, destroyed after. `local-dev` runs code on the host and is off unless a developer turns it on. |
 | `tools/builtin.ts` | Documents search (SQLite full-text), contacts, email drafts and sending, code in a sandbox, notes. |
 | `integrations.ts` | Loads MCP servers from config, including the free plugins in `packages/plugins` (`"use"`). Each tool gets a risk level and a plain-language label. |

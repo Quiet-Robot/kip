@@ -47,7 +47,7 @@ for (const spec of config.plugins ?? []) {
 }
 
 const kip = await createKip(config, { jobs, extraTools: tools });
-const app = createServer(kip, { password, secret: process.env.KIP_SECRET, apiToken: process.env.KIP_API_TOKEN });
+const app = createServer(kip, { password, secret: process.env.KIP_SECRET, apiToken: process.env.KIP_API_TOKEN, gatewaySecret: process.env.KIP_GATEWAY_SECRET || undefined });
 const port = Number(process.env.PORT ?? 8484);
 const hostname = process.env.HOST ?? "127.0.0.1";
 serve({ fetch: app.fetch, port, hostname });

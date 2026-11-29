@@ -26,9 +26,38 @@ export function html(strings: TemplateStringsArray, ...vals: unknown[]): Html {
 }
 export const raw = (s: string) => new Html(s);
 
+// Formatted text, email previews and approval cards.
+const MARKDOWN_CSS = `
+.md>:first-child{margin-top:0}.md>:last-child{margin-bottom:0}
+.md p{margin:0 0 12px}.md ul,.md ol{margin:0 0 12px;padding-left:24px}.md li{margin:0 0 4px}
+.md h3,.md h4,.md h5{margin:16px 0 8px;font-size:17px}.md h4,.md h5{font-size:15px}
+.md blockquote{margin:0 0 12px;padding:0 0 0 12px;border-left:3px solid var(--line);color:var(--muted)}
+.md code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;background:var(--stone);padding:1px 5px;border-radius:5px}
+.md table{width:auto;margin:0 0 12px}.md th,.md td{border:1px solid var(--line);padding:6px 10px}
+.md hr{border:0;border-top:1px solid var(--line);margin:16px 0}
+.md a{color:var(--link)}.md .link-host{color:var(--muted);font-size:13px}
+.md .img-blocked{display:inline-block;font-size:13px;color:var(--muted);border:1px dashed var(--line);border-radius:6px;padding:1px 8px}
+.email{border:1px solid var(--line);border-radius:12px;background:var(--paper);overflow:hidden;margin:12px 0}
+.email-head{margin:0;padding:10px 16px;border-bottom:1px solid var(--line);font-size:14px}
+.email-head>div{display:flex;gap:10px;padding:2px 0}.email-head dt{width:64px;flex:none;color:var(--muted)}.email-head dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.email-subject{font-weight:600}
+.email-body{padding:16px;font-size:15px;line-height:1.55;overflow-wrap:anywhere}
+.email-files{padding:0 16px 14px;display:flex;gap:8px;flex-wrap:wrap}.email-files .file{font-size:13px;border:1px solid var(--line);border-radius:8px;padding:3px 9px;background:var(--card)}
+.ask-kind{font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--signal)}
+.ask-q{font-size:21px;line-height:1.3;letter-spacing:-.01em;margin:4px 0 8px}
+.ask-why{margin:0 0 12px}.ask-why b{font-weight:600}
+dl.facts{margin:0 0 12px;display:grid;grid-template-columns:minmax(90px,max-content) 1fr;gap:6px 16px;font-size:15px}
+dl.facts dt{color:var(--muted)}dl.facts dd{margin:0;overflow-wrap:anywhere}
+.pre{white-space:pre-wrap}.kv{display:flex;flex-direction:column}ul.plain{margin:0;padding-left:18px}
+.ask-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px}
+.ask-actions .btn{padding:10px 18px}
+.ask-actions input{flex:1;min-width:180px}
+.ask-for{margin-top:12px}
+`;
+
 const CSS = `
-:root{--paper:#EFEDE7;--card:#fbfaf7;--ink:#141517;--muted:#5E636B;--line:#DEDCD5;--stone:#E2DFD8;--signal:#FF5B2E;--ok:#1f7a4d;--warn:#a15c00;--bad:#b3261e}
-@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--paper:#141517;--card:#1c1e21;--ink:#EFEDE7;--muted:#9aa0a8;--line:#30333a;--stone:#26282c;--ok:#5fd49a;--warn:#f0b35a;--bad:#ff8a80}}
+:root{--paper:#EFEDE7;--card:#fbfaf7;--ink:#141517;--muted:#5E636B;--line:#DEDCD5;--stone:#E2DFD8;--signal:#FF5B2E;--ok:#1f7a4d;--warn:#a15c00;--bad:#b3261e;--link:#1a56c4}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--paper:#141517;--card:#1c1e21;--ink:#EFEDE7;--muted:#9aa0a8;--line:#30333a;--stone:#26282c;--ok:#5fd49a;--warn:#f0b35a;--bad:#ff8a80;--link:#8ab4ff}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 a{color:inherit}
@@ -75,7 +104,7 @@ pre{white-space:pre-wrap;word-break:break-word;background:var(--stone);padding:1
 .step .dot.allow{background:var(--ok)} .step .dot.ask{background:var(--signal)} .step .dot.block{background:var(--bad)}
 .result{white-space:pre-wrap}
 .empty{color:var(--muted);padding:12px 0}
-`;
+${MARKDOWN_CSS}`;
 
 const LOGO = raw(`<svg viewBox="0 0 32 32" aria-hidden="true"><line x1="16" y1="3" x2="16" y2="8" stroke="currentColor" stroke-width="2"/><circle cx="16" cy="3" r="2.4" fill="#FF5B2E"/><rect x="4" y="8" width="24" height="20" rx="7" fill="currentColor"/><path d="M10 18q2.5 2.5 5 0M17 18q2.5 2.5 5 0" stroke="var(--paper)" stroke-width="2" fill="none" stroke-linecap="round"/></svg>`);
 

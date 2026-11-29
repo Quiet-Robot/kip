@@ -266,6 +266,7 @@ export class Engine {
       this.o.audit.log("check", {
         tool: call.name, risk: tool.risk, decision: verdict.decision, layer: verdict.layer, reason: verdict.reason,
         quote: verdict.quote, confidence: verdict.confidence, checker: verdict.checkerModel, ms: verdict.ms, args_hash: hashArgs(realArgs),
+        ...(verdict.review ? { review: verdict.review } : {}),
       }, { runId: r.id, actor: "checker" });
       const approvalId = verdict.decision === "ask" ? newId("ap") : undefined;
       this.o.share?.checked({ approvalId, tool: call.name, risk: tool.risk, mode: r.mode, ownerText, args, verdict });

@@ -32,11 +32,21 @@
 //    if it is unsure, wrong-shaped or down, the answer is "ask". On the cloud
 //    route it is a small fast model (Claude Haiku by default); an unsure answer
 //    goes to the main model once before a person is asked.
+//
+// 4. The reviewer (optional, off by default; see reviewer.ts). Actions the
+//    decision model held get a second, cheaper look with a risk assessment.
+//    Code lets it approve only low-risk, clearly wanted changes with a genuine
+//    quote, and refuse only high-risk ones; everything else still goes to a
+//    person. It never sees what layers 1 to 2 held, so it can't approve money,
+//    private data, scheduled sends, new recipients or "always ask" actions.
 import type Anthropic from "@anthropic-ai/sdk";
 import type { Models, Route } from "./models.ts";
 import type { DataRules } from "./datarules.ts";
 import type { Risk, Tool } from "./tools/types.ts";
-import { allows, describeRule, guard, validateRules, type Facts, type LogicRule, type RuleHit } from "./logic.ts";
+import { RuleError } from "./logic.ts";
+import { allows, checkExamples, describeRule, guard, validateRules, type Facts, type LogicRule, type RuleExample, type RuleHit } from "./logic.ts";
+import { commandsOf } from "./commands.ts";
+import { reviewerSettings, settle, type Review, type Reviewer, type ReviewerSettings, type ReviewRequest } from "./reviewer.ts";
 
 export interface Policy {
   /** Tools that always need a person, whatever the request says. */
@@ -53,6 +63,8 @@ export interface Policy {
   ownerRules: string[];
   /** If-then rules worked out by code before any model is asked (see logic.ts). */
   logic: LogicRule[];
+  /** A second look at what the decision model held, before a person is asked (see reviewer.ts). Off by default. */
+  reviewer?: Partial<ReviewerSettings>;
 }
 
 /** Per action: Kip Check decides, a person always approves, or the action is turned off. */
@@ -85,7 +97,7 @@ export interface CheckInput {
 
 export interface Verdict {
   decision: "allow" | "ask" | "block";
-  layer: "rules" | "logic" | "grounding" | "checker";
+  layer: "rules" | "logic" | "grounding" | "checker" | "reviewer";
   reason: string;
   quote?: string;
   confidence?: number;
@@ -96,6 +108,13 @@ export interface Verdict {
   ms?: number;
   /** The decision model's own answer to "is this covered?", before the quote and threshold checks. */
   covered?: boolean;
+  /** The reviewer's assessment, when it looked at this action. */
+  review?: Pick<Review, "outcome" | "risk" | "authorization" | "confidence" | "model" | "ms" | "reason"> & {
+    /** Why code held it anyway, when the model said approve or deny. */
+    why?: string;
+    /** The reviewer couldn't answer (timed out or failed). */
+    error?: string;
+  };
 }
 
 /** Saved contacts, used by the grounding check. */
@@ -192,11 +211,34 @@ export class Checker {
   /** The policy from kip.config.json; the Rules page's choices are layered on top. */
   private readonly base: Policy;
   public policy: Policy;
+  /** policy.reviewer, checked. */
+  public readonly reviewerSettings: ReviewerSettings;
+  /** The reviewer, when policy.reviewer is on (set by createKip, or by a plugin). */
+  public reviewer: Reviewer | null = null;
   constructor(private models: Models, private rules: DataRules, policy: Policy = DEFAULT_POLICY, private contacts: ContactBook = () => ({ emails: [], phones: [] })) {
     // A rule with a mistake stops Kip at startup, rather than quietly never matching.
     policy = { ...policy, logic: validateRules(policy.logic) };
+    this.reviewerSettings = reviewerSettings(policy.reviewer);
     this.base = structuredClone(policy);
     this.policy = structuredClone(policy);
+  }
+
+  /**
+   * Works out every logic rule's examples against the actions Kip has, and
+   * throws a RuleError at the first one that comes out wrong. An example
+   * names its risk, or uses the risk of the action with that name.
+   */
+  checkExamples(tools: Tool[]) {
+    const byName = new Map(tools.map((t) => [t.spec.name, t]));
+    checkExamples(this.policy.logic, (ex: RuleExample) => {
+      const known = byName.get(ex.tool);
+      const risk = ex.risk ?? known?.risk;
+      if (!risk) throw new RuleError(`policy.logic: an example uses "${ex.tool}", which Kip doesn't have; give the example a "risk"`);
+      const tool: Tool = known
+        ? { ...known, risk }
+        : { spec: { name: ex.tool, description: "", input_schema: { type: "object", properties: {} } }, risk, describe: () => ex.tool, run: async () => "" };
+      return this.facts({ tool, args: ex.args ?? {}, realArgs: ex.args ?? {}, mode: ex.mode ?? "owner", ownerText: ex.ownerSaid ? [ex.ownerSaid] : [], route: "local", cloudAllowed: false });
+    });
   }
 
   /** Apply the owner's per-action choices from the Rules page. A choice replaces whatever the config said for that action. */
@@ -279,6 +321,7 @@ export class Checker {
           known: !ungrounded(input.args, input.ownerText, book, extra).length,
         };
       },
+      commands: () => commandsOf(input.tool.spec.name, input.args, input.tool.commandArgs),
     };
   }
 
@@ -336,7 +379,56 @@ export class Checker {
       ms += verdict.ms ?? 0;
       if (verdict.decision === "allow" || !verdict.unsure) break;
     }
-    return { ...verdict!, ms };
+    verdict = { ...verdict!, ms };
+    if (verdict.decision === "ask" && this.reviewer && this.reviewerSettings.on) return this.review(input, verdict, this.reviewer);
+    return verdict;
+  }
+
+  /** Layer 4: the reviewer's second look at an action the decision model held. */
+  private async review(input: CheckInput, held: Verdict, reviewer: Reviewer): Promise<Verdict> {
+    // Data that must stay on this machine never goes to a reviewer elsewhere.
+    if (reviewer.where === "cloud" && input.route === "local" && !input.cloudAllowed) return held;
+    const s = this.reviewerSettings;
+    const req: ReviewRequest = {
+      tool: input.tool.spec.name,
+      risk: input.tool.risk,
+      whatItDoes: input.tool.spec.description,
+      summary: input.tool.describe(input.args),
+      args: input.args, // placeholders, never real sensitive values
+      ownerText: input.ownerText,
+      ownerRules: this.policy.ownerRules,
+      mode: input.mode,
+      heldBecause: held.reason,
+    };
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), s.timeoutMs);
+    const started = performance.now();
+    let r: Review;
+    try {
+      // The wait is enforced here too, so a reviewer that ignores the signal can't hold the work up.
+      r = await Promise.race([
+        reviewer.review(req, ctl.signal),
+        new Promise<never>((_, reject) => ctl.signal.addEventListener("abort", () => reject(new Error("timed out")), { once: true })),
+      ]);
+    } catch (err) {
+      const ms = Math.round(performance.now() - started);
+      const error = ctl.signal.aborted ? "timed out" : (err as Error).message.slice(0, 120);
+      return { ...held, ms: (held.ms ?? 0) + ms, review: { outcome: "hold", risk: "high", authorization: "unknown", confidence: 0, model: reviewer.name, ms, reason: "", error } };
+    } finally {
+      clearTimeout(timer);
+    }
+    const review = { outcome: r.outcome, risk: r.risk, authorization: r.authorization, confidence: r.confidence, model: r.model, ms: r.ms, reason: r.reason };
+    const ms = (held.ms ?? 0) + r.ms;
+    const { decision, why } = settle(r, req, s);
+    if (decision === "allow") {
+      return { decision, layer: "reviewer", reason: r.reason || "Low risk, and what you asked for.", quote: r.quote, confidence: r.confidence, checkerModel: r.model, ms, review };
+    }
+    if (decision === "block") {
+      return { decision, layer: "reviewer", reason: `Kip's reviewer stopped this (${r.risk} risk): ${r.reason || "it looks wrong for the business."} If the owner wants it done, they can ask for it in their own words.`, confidence: r.confidence, checkerModel: r.model, ms, review };
+    }
+    // Still a person's call; the card says what the reviewer thought.
+    const note = r.reason ? ` Kip's reviewer: ${r.risk} risk. ${r.reason}` : "";
+    return { ...held, reason: `${held.reason}${note}`, ms, review: { ...review, ...(why ? { why } : {}) } };
   }
 
   private async askModel(route: Route, input: CheckInput, model: string): Promise<Verdict> {

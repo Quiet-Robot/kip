@@ -50,6 +50,11 @@ export interface Tool {
    * (a contact's email or phone). Changing one is grounded like a send.
    */
   savesRecipient?: boolean;
+  /**
+   * Extra argument names that hold a shell command (beyond command, cmd and
+   * script). Command tests in the owner's rules read these too.
+   */
+  commandArgs?: string[];
 }
 
 export function defineTool(t: Tool): Tool {

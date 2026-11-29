@@ -1,12 +1,15 @@
-# Your own rules, and Kip Decide
+# Your own rules, Kip's reviewer, and Kip Decide
 
 Kip Check decides, for every action Kip wants to take, whether it runs, waits
 for a person, or is refused. Most of that is code: fixed rules, then the
-recipient check, and only then a small decision model. This page covers two
-things you can add yourself:
+recipient check, and only then a small decision model. This page covers what
+you can add yourself:
 
 - **Logic rules**: if-then rules in `kip.config.json` that code works out
-  exactly, before any AI is asked.
+  exactly, before any AI is asked, including **command rules** for actions
+  that run commands, and **examples** that test each rule when Kip starts.
+- **Kip's reviewer**: a second, cheaper AI that looks at what Kip Check's
+  model wasn't sure about, so you're asked less often.
 - **Kip Decide**: the same decision engine, open to your own code through the
   API, for any question with a fixed set of answers.
 
@@ -74,7 +77,8 @@ always lands on the careful side:
    action goes to must be named by you or be a saved contact.
 5. Your `allow` rules. One that is surely true allows without asking the model.
 6. The decision model (Claude Haiku by default, then the main model once if
-   it's unsure, then a person).
+   it's unsure).
+7. Kip's reviewer, if you turned it on (below), then a person.
 
 So an `allow` rule can skip the AI, but never the money rule, the private data
 rules, the background-send rule or the recipient check. When a person edits an
@@ -91,6 +95,7 @@ rules.
 | `{ "recipients": "named" }` | everyone it goes to was named in your words (`"contacts"`: is a saved contact; `"known"`: either). Can't tell if it goes to no one |
 | `{ "ownerSaid": "draft" }` or a list | your words for this work include that word or phrase |
 | `{ "arg": "to", "endsWith": "@acme.com" }` | the action's argument passes the comparison |
+| `{ "command": ["git", "push"] }` | the action runs a command starting with these words (see command rules below) |
 
 An `arg` test takes one comparison: `is`, `in` (a list), `contains`,
 `startsWith`, `endsWith`, `matches` (a pattern), `over`, `under`, `atLeast`,
@@ -103,6 +108,143 @@ $2,000" is written `{ "not": { "arg": "items.*.unit_price", "atMost": 2000 } }`.
 
 Start each rule with a `tool` or `risk` test so it only applies where you mean
 it to. Kip won't start if a rule has a mistake, and the error says where.
+
+### Command rules
+
+Some actions run commands: Kip's `run_code` step with shell code, or an
+integration whose action takes a `command`, `cmd` or `script` (an
+integration can name more with `commandArgs`). A `command` test says which
+commands always run, always ask, or are refused:
+
+```json
+{ "if": { "command": ["rm", ["-r", "-rf", "-fr"]] }, "then": "block",
+  "why": "Kip doesn't delete folders. Move them to the archive folder instead." },
+{ "if": { "command": ["git", ["push", "pull"]] }, "then": "ask" },
+{ "if": { "all": [{ "tool": "office__exec" }, { "command": "ls" }] }, "then": "allow" }
+```
+
+A pattern is the first words of a command, in order. A word written as a list
+means any one of those words, so `["git", ["push", "pull"]]` matches
+`git push origin main` and `git pull`, but not `git status`. `"git push"` is
+short for `["git", "push"]`.
+
+One shell line can hold several commands (`ls && rm -rf old`), so a command
+test is read the careful way:
+
+| In a rule that | the test is yes when |
+|---|---|
+| refuses or asks | **any one** command matches. The program counts by its name, so `/bin/rm` and `sudo rm` are both `rm` |
+| allows | **every** command matches, word for word, with nothing in front |
+
+Under a `not`, the two swap. So an allow rule for `ls` never lets
+`ls && rm -rf old` through, and a refuse rule for `rm` catches it.
+
+Commands Kip can't read for sure are "can't tell": a command inside `$( )` or
+backticks, `sh -c "..."`, `eval`, a here-document, a program named by a
+variable, or an unclosed quote. As always, "can't tell" holds a refuse or ask
+rule and never allows. Python code has no shell commands to read, and `run_code`
+always runs in a sandbox with no internet.
+
+When a refuse rule says what to do instead in its `why`, Kip is told that and
+can try the other way.
+
+### Examples: test a rule before it decides anything
+
+A rule can carry actions it must match and actions it must not. Kip works them
+out every time it starts and won't start if one comes out wrong:
+
+```json
+{
+  "if": { "all": [{ "tool": "send_email" }, { "arg": "to", "endsWith": "@acme.com" }] },
+  "then": "allow",
+  "examples": {
+    "match":    [{ "tool": "send_email", "args": { "to": "sara@acme.com" } }],
+    "notMatch": [{ "tool": "send_email", "args": { "to": "sara@acme.com.evil.test" } }]
+  }
+}
+```
+
+An example takes `tool`, and may give `args`, `risk`, `mode` (`"owner"` or
+`"background"`) and `ownerSaid` (what you said, for `ownerSaid` and
+`recipients` tests). It uses the risk of the action with that name; give it a
+`risk` when that action isn't installed. An example is read the same careful
+way as the rule, so an allow rule for `ls` can list `ls; rm x` under
+`notMatch`. The Rules page shows how many examples each rule has.
+
+## Kip's reviewer
+
+Kip Check's decision model answers one narrow question: did your words cover
+this exact action? When it isn't sure, the action used to go straight to you.
+Kip's reviewer is a second, cheaper AI that looks at those actions first and
+judges them the way an experienced office manager would: how much harm could
+this do, and how clearly did you want it? It's off unless you turn it on:
+
+```json
+"policy": {
+  "reviewer": { "on": true, "mayApprove": ["change"], "mayDeny": true }
+}
+```
+
+The AI only advises. Code makes the call:
+
+| The reviewer says | What happens |
+|---|---|
+| approve | It runs, but only if the risk is low, your words clearly point to it, the reviewer quotes those words (checked by code), it is at least `threshold` sure, and it is a kind of action listed in `mayApprove` |
+| deny | It doesn't run, but only if the risk is high or critical, it is at least `threshold` sure, and `mayDeny` is on. Kip is told why and tells you; if you do want it, ask for it in your own words |
+| anything else | You decide, as before. The approval card adds the reviewer's note, like "Kip's reviewer: medium risk. It goes to a customer." |
+
+A timeout, an error or an answer in the wrong shape means you decide.
+
+The reviewer only looks at what Kip Check's model held. It never sees, and can
+never approve, anything else that comes to you: money, private data, scheduled
+sends, new recipients, your own `ask` and `block` rules, and actions you set to
+"always ask" on the Rules page. Like Kip Check, it sees only your words, your
+written rules and the one action, with private data replaced by placeholders.
+It never reads documents, emails or web pages, so text hidden in them can't
+talk it into anything.
+
+| Setting | Default | |
+|---|---|---|
+| `on` | `false` | |
+| `mayApprove` | `["change"]` | `"change"` (Kip's own records) and `"outside"` (sending). Never money |
+| `mayDeny` | `true` | |
+| `threshold` | `0.9` | how sure it must be to approve or deny, 0.5 to 1 |
+| `timeoutMs` | `10000` | how long to wait before you decide instead |
+| `model` | the decider model | which Claude model reviews (Claude Haiku by default) |
+| `route` | `"cloud"` | `"local"` to use your local model |
+| `url` | | a reviewer server to use instead of Claude (below) |
+| `where` | | `"local"` or `"cloud"` for a reviewer server; `"local"` when the address is localhost |
+
+A reviewer that runs elsewhere (`"cloud"`) is skipped for work whose data must
+stay on this machine.
+
+### Your own reviewer model
+
+The reviewer is pluggable. Point `url` at any server, with its token in
+`KIP_REVIEWER_TOKEN` in `.env`. Kip sends:
+
+```json
+{ "request": { "tool": "save_contact", "risk": "change", "whatItDoes": "...", "summary": "...",
+  "args": { "...": "private data as placeholders like [SSN_1]" },
+  "ownerText": ["Tidy up the contacts"], "ownerRules": [], "mode": "owner",
+  "heldBecause": "The owner's words don't cover this." } }
+```
+
+and expects:
+
+```json
+{ "outcome": "approve", "risk": "low", "authorization": "high",
+  "quote": "Tidy up the contacts", "confidence": 0.94,
+  "reason": "Merging two copies of one contact is what you asked.", "model": "my-model-1" }
+```
+
+`outcome` is `approve`, `deny` or `hold`; `risk` is `low`, `medium`, `high` or
+`critical`; `authorization` (how clearly your words point to it) is `unknown`,
+`low`, `medium` or `high`. Anything else is read as a hold. The same rules
+apply: your server can't approve anything code wouldn't.
+
+A plugin can also export `reviewer`, an object with `name`, `where` and
+`review(request, signal)`, and Kip uses it when `policy.reviewer` is on.
 
 ## Kip Decide
 

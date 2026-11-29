@@ -56,11 +56,12 @@ export class FakeModel {
   stop() { return new Promise<void>((r) => this.server.close(() => r())); }
 
   /** Requests from the helper loop (not the checker). */
-  helperRequests() { return this.requests.filter((r) => !r.system.startsWith("You are Kip Check")); }
+  helperRequests() { return this.requests.filter((r) => !isChecker(r) && !isReviewer(r)); }
   checkerRequests() { return this.requests.filter((r) => r.system.startsWith("You are Kip Check")); }
 }
 
 export const isChecker = (r: FakeRequest) => r.system.startsWith("You are Kip Check");
+export const isReviewer = (r: FakeRequest) => r.system.startsWith("You are Kip's reviewer");
 
 /** What the last message in the conversation says (text or tool results). */
 export function lastUser(r: FakeRequest): string {

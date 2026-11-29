@@ -8,13 +8,14 @@
 //
 // Add-on jobs and tools (for example a private package of ready-made jobs)
 // are listed under "plugins" in the config. Each plugin is a module that
-// exports `jobs` and/or `tools`.
+// exports `jobs` and/or `tools`, and may export `reviewer`: a Reviewer that
+// takes over from the built-in one when policy.reviewer is on.
 import { cmd, openBrowser } from "./cli.ts";
 import { serve } from "@hono/node-server";
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
 import { existsSync } from "node:fs";
-import { createKip, createServer, loadConfig, type Job, type Tool } from "@quietrobot/kip-core";
+import { createKip, createServer, loadConfig, type Job, type Reviewer, type Tool } from "@quietrobot/kip-core";
 
 const [major, minor] = process.versions.node.split(".").map(Number);
 if (major < 22 || (major === 22 && minor < 13)) {
@@ -38,15 +39,17 @@ if (!password || password.length < 8) {
 
 const jobs: Job[] = [];
 const tools: Tool[] = [];
+let reviewer: Reviewer | undefined;
 for (const spec of config.plugins ?? []) {
   const local = resolve(spec);
-  const mod = (await import(existsSync(local) ? pathToFileURL(local).href : spec)) as { jobs?: Job[]; tools?: Tool[] };
+  const mod = (await import(existsSync(local) ? pathToFileURL(local).href : spec)) as { jobs?: Job[]; tools?: Tool[]; reviewer?: Reviewer };
   jobs.push(...(mod.jobs ?? []));
   tools.push(...(mod.tools ?? []));
-  console.log(`  plugin ${spec}: ${mod.jobs?.length ?? 0} jobs, ${mod.tools?.length ?? 0} tools`);
+  if (mod.reviewer) reviewer = mod.reviewer;
+  console.log(`  plugin ${spec}: ${mod.jobs?.length ?? 0} jobs, ${mod.tools?.length ?? 0} tools${mod.reviewer ? `, reviewer ${mod.reviewer.name}` : ""}`);
 }
 
-const kip = await createKip(config, { jobs, extraTools: tools });
+const kip = await createKip(config, { jobs, extraTools: tools, reviewer });
 const app = createServer(kip, { password, secret: process.env.KIP_SECRET || undefined, trustProxy: process.env.KIP_TRUST_PROXY === "1", apiToken: process.env.KIP_API_TOKEN, gatewaySecret: process.env.KIP_GATEWAY_SECRET || undefined });
 const port = Number(process.env.PORT ?? 8484);
 const hostname = process.env.HOST ?? "127.0.0.1";
@@ -63,6 +66,7 @@ console.log(`  Claude:        ${kip.models.has("cloud") ? kip.models.name("cloud
 console.log(`  Local model:   ${kip.models.has("local") ? kip.models.name("local") : "off"}`);
 console.log(`  Documents:     ${config.documents ? `${config.documents} (${(kip.db.prepare("select count(*) as n from docs").get() as { n: number }).n} indexed)` : "none"}`);
 console.log(`  Running code:  ${process.env.QR_API_KEY ? "Quiet Robot Sandboxes" : process.env.KIP_ALLOW_UNSAFE_LOCAL_EXEC === "1" ? "this computer (unsafe dev mode)" : "off (Kip still does math with its calculator)"}`);
+console.log(`  Reviewer:      ${kip.checker.reviewer ? `${kip.checker.reviewer.name} (may approve ${kip.checker.reviewerSettings.mayApprove.join(", ") || "nothing"}${kip.checker.reviewerSettings.mayDeny ? ", may refuse high risk" : ""})` : "off"}`);
 console.log(`  Integrations:  ${kip.integrations.map((i) => `${i.name} (${i.tools.length} tools)`).join(", ") || "none"}`);
 const failed = kip.audit.list({}).filter((e) => e.action === "integration.failed");
 for (const f of failed) console.log(`  ! Integration ${f.detail.name} didn't start: ${f.detail.error}`);

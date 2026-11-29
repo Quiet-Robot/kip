@@ -73,7 +73,7 @@ PATH="$node_dir/bin:$PATH"
 export PATH
 
 # ---- 2. Kip ----
-say "  Downloading Kip ($KIP_VERSION)..."
+if [ -n "${KIP_SOURCE:-}" ]; then say "  Using Kip from $KIP_SOURCE..."; else say "  Downloading Kip ($KIP_VERSION)..."; fi
 if [ -n "${KIP_SOURCE:-}" ]; then
   case "$KIP_SOURCE" in
     http://* | https://*) curl -fsSL "$KIP_SOURCE" -o "$tmp/kip.tar.gz" || fail "couldn't download $KIP_SOURCE." ;;

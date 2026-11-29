@@ -9,13 +9,27 @@ before anything important happens.
 
 ## Try it in two minutes
 
-You need [Node.js](https://nodejs.org) 22.13 or newer and git. No API key needed
-for the demo.
+You don't need anything installed first, and no API key for the demo.
 
-**Don't have Node.js yet?** (`npm: command not found` means you don't.) On a Mac
-with [Homebrew](https://brew.sh), run `brew install node`. Otherwise download the
-LTS installer from [nodejs.org](https://nodejs.org), install it, then open a new
-terminal window. `node -v` should print v22.13 or higher.
+**Mac or Linux:** open Terminal and run
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Quiet-Robot/kip/main/install.sh | sh
+```
+
+**Windows:** open PowerShell and run
+
+```powershell
+irm https://raw.githubusercontent.com/Quiet-Robot/kip/main/install.ps1 | iex
+```
+
+The installer brings its own copy of Node.js, puts Kip in a folder of its own
+(`~/.kip`, or `%LOCALAPPDATA%\Kip` on Windows), adds a `kip` command, and asks
+whether to start the demo. No administrator password is needed. Read
+[install.sh](install.sh) or [install.ps1](install.ps1) first if you like; they're
+short. Afterwards, `kip demo` starts the demo again, and `kip update` updates Kip.
+
+**Developers** with Node.js 22.13+ and git can run it from a checkout instead:
 
 ```bash
 git clone https://github.com/Quiet-Robot/kip.git
@@ -36,11 +50,12 @@ model. Everything else is the real Kip, and nothing leaves your computer.
 ## Set it up for your business
 
 ```bash
-npm run setup     # asks for your business name, an office password and your Claude API key
-npm start         # then open http://localhost:8484
+kip setup     # asks for your business name, an office password and your Claude API key
+kip start     # then open http://localhost:8484
 ```
 
-`npm run setup` takes a minute. It asks for:
+(From a checkout, use `npm run setup` and `npm start`.) On Windows you can also
+use **Kip** in the Start menu. Setup takes a minute. It asks for:
 
 1. **Your business name.**
 2. **An office password.** Everyone who uses Kip signs in with their own name
@@ -48,7 +63,8 @@ npm start         # then open http://localhost:8484
 3. **A Claude API key.** Kip uses Claude to think. Get a key at
    [console.anthropic.com](https://console.anthropic.com) (Settings > API keys).
    You can skip it and add it to `.env` later.
-4. **Your documents folder** (default `./documents`). Put price sheets,
+4. **Your documents folder** (default: `documents` inside your Kip folder,
+   `~/Kip` or `%USERPROFILE%\Kip`). Put price sheets,
    policies, contracts and FAQs there as PDF, Word (.docx), text, Markdown, CSV
    or HTML files. Kip reads the folder each time it starts.
 
@@ -73,7 +89,7 @@ to change them.
 
 ## Optional extras
 
-All of these go in `.env`. Restart Kip after changing it.
+All of these go in `.env` in your Kip folder (`kip folder` prints where it is). Restart Kip after changing it.
 
 | Want to... | Add |
 |---|---|
@@ -105,8 +121,9 @@ inquiries, follow-ups) come with Quiet Robot's setup service.
 
 | You see | Do this |
 |---|---|
-| `Kip isn't set up yet` | Run `npm run setup`. |
-| `npm: command not found` | Node.js isn't installed. See "Don't have Node.js yet?" above. |
+| `Kip isn't set up yet` | Run `kip setup` (or `npm run setup` from a checkout). |
+| `kip: command not found` right after installing | Open a new terminal window so it picks up the `kip` command. |
+| `npm: command not found` (checkout only) | Install Node.js 22.13 or newer from [nodejs.org](https://nodejs.org), or use the installer above, which brings its own. |
 | `Kip needs Node.js 22.13 or newer` | Install the current Node.js from [nodejs.org](https://nodejs.org). |
 | "Kip has no AI model yet" on the home page | Add `ANTHROPIC_API_KEY=` to `.env` and restart Kip. |
 | "Claude didn't accept the API key" | Check the key in `.env`, then restart. |

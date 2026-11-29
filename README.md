@@ -17,7 +17,9 @@ You don't need anything installed first, and no API key for the demo.
 curl -fsSL https://raw.githubusercontent.com/Quiet-Robot/kip/main/install.sh | sh
 ```
 
-**Windows:** open PowerShell and run
+**Windows** (new: it passes our automated checks on Windows, but hasn't been
+tried on a real PC yet, so please [tell us](https://github.com/Quiet-Robot/kip/issues)
+how it goes): open PowerShell and run
 
 ```powershell
 irm https://raw.githubusercontent.com/Quiet-Robot/kip/main/install.ps1 | iex

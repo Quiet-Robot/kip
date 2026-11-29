@@ -3,6 +3,18 @@
 All notable changes to Kip are listed here. Kip follows
 [semantic versioning](https://semver.org).
 
+## Unreleased
+
+- **Kip Check decides more with code and less with AI.** Before any model is
+  asked, every email address and phone number an action goes to must appear
+  in your own words or in your saved contacts. A new recipient always waits
+  for a person.
+- **A small, fast model makes the remaining decisions.** Kip Check now asks
+  Claude Haiku first (`deciderModel` in `kip.config.json`). It must answer in
+  one fixed format, quoting your words. If it isn't sure, the main model is
+  asked once, and then a person.
+- The Activity page records how long each check took.
+
 ## 0.1.0 (2026-11-29)
 
 First public release.

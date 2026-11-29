@@ -3,20 +3,29 @@
 // Kip Check: decides, for every action the helper wants to take, whether it
 // runs now, waits for a person, or is refused.
 //
-// Two layers, building on published agent-safety designs (see docs/ARCHITECTURE.md):
+// Code decides first; a model is asked only what code
+// can't settle. Three layers, building on published agent-safety designs
+// (see docs/ARCHITECTURE.md):
 //
 // 1. Fixed rules (code, not a model). Tool risk, the client's data rules and
 //    their policy settings. A model can never override these. Money always asks.
 //    Sensitive data never leaves through an outside tool unless a rule allows it.
 //
-// 2. An isolated checker model, asked one typed question: "Do the
+// 2. The grounding check (code). For anything that reaches outside or moves
+//    money, every email address and phone number the action goes to must
+//    appear in the owner's own words or in the business's saved contacts.
+//    A new recipient always asks a person. This layer can only ask, never allow.
+//
+// 3. An isolated decision model, asked one typed question: "Do the
 //    owner's own words cover this exact action?" It sees ONLY the owner's
 //    messages, the client's rules and the proposed action. It never sees
 //    documents, emails, web pages or tool results, so text planted in those
 //    cannot argue with it. It must quote the owner's words that allow the
 //    action, and the server checks the quote really is in what the owner said
 //    (the quote check). It can only say "allow" or "ask", never "block", and
-//    if it is unsure, wrong-shaped or down, the answer is "ask".
+//    if it is unsure, wrong-shaped or down, the answer is "ask". On the cloud
+//    route it is a small fast model (Claude Haiku by default); an unsure answer
+//    goes to the main model once before a person is asked.
 import type Anthropic from "@anthropic-ai/sdk";
 import type { Models, Route } from "./models.ts";
 import type { DataRules } from "./datarules.ts";
@@ -66,13 +75,54 @@ export interface CheckInput {
 
 export interface Verdict {
   decision: "allow" | "ask" | "block";
-  layer: "rules" | "checker";
+  layer: "rules" | "grounding" | "checker";
   reason: string;
   quote?: string;
   confidence?: number;
   checkerModel?: string;
   /** The checker itself was unsure (low confidence or bad answer), as opposed to sure it isn't covered. */
   unsure?: boolean;
+  /** How long the model checks took, in milliseconds. */
+  ms?: number;
+}
+
+/** Saved contacts, used by the grounding check. */
+export type ContactBook = () => { emails: string[]; phones: string[] };
+
+/** Argument names that say who an action goes to. */
+const RECIPIENT_KEY = /^(to|cc|bcc|recipients?|send_?to|emails?|email_address|phones?|phone_number|number|sms_to|mobile)$/i;
+const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+const PHONE = /\+?\d[\d\s().-]{6,}\d/g;
+const phoneKey = (p: string) => p.replace(/\D/g, "").slice(-10);
+
+/** Every email address and phone number in the recipient fields of an action. */
+export function recipientsOf(args: unknown): { emails: string[]; phones: string[] } {
+  const emails = new Set<string>();
+  const phones = new Set<string>();
+  const visit = (v: unknown, key: string) => {
+    if (Array.isArray(v)) { v.forEach((x) => visit(x, key)); return; }
+    if (v && typeof v === "object") { for (const [k, x] of Object.entries(v)) visit(x, k); return; }
+    if (typeof v !== "string" || !RECIPIENT_KEY.test(key)) return;
+    for (const m of v.matchAll(EMAIL)) emails.add(m[0].toLowerCase());
+    const rest = v.replace(EMAIL, " ");
+    for (const m of rest.matchAll(PHONE)) if (phoneKey(m[0]).length >= 7) phones.add(phoneKey(m[0]));
+  };
+  visit(args, "");
+  return { emails: [...emails], phones: [...phones] };
+}
+
+/** Layer 2: recipients the owner never named and that aren't saved contacts. */
+export function ungrounded(args: unknown, ownerText: string[], contacts: { emails: string[]; phones: string[] }) {
+  const said = ownerText.join("\n");
+  const saidEmails = new Set([...said.matchAll(EMAIL)].map((m) => m[0].toLowerCase()));
+  const saidPhones = new Set([...said.replace(EMAIL, " ").matchAll(PHONE)].map((m) => phoneKey(m[0])));
+  const knownEmails = new Set(contacts.emails.map((e) => e.toLowerCase()));
+  const knownPhones = new Set(contacts.phones.map(phoneKey));
+  const r = recipientsOf(args);
+  return [
+    ...r.emails.filter((e) => !saidEmails.has(e) && !knownEmails.has(e)),
+    ...r.phones.filter((p) => !saidPhones.has(p) && !knownPhones.has(p)),
+  ];
 }
 
 const AUTO_RISKS: Risk[] = ["read", "draft", "compute"];
@@ -114,7 +164,7 @@ export class Checker {
   /** The policy from kip.config.json; the Rules page's choices are layered on top. */
   private readonly base: Policy;
   public policy: Policy;
-  constructor(private models: Models, private rules: DataRules, policy: Policy = DEFAULT_POLICY) {
+  constructor(private models: Models, private rules: DataRules, policy: Policy = DEFAULT_POLICY, private contacts: ContactBook = () => ({ emails: [], phones: [] })) {
     this.base = structuredClone(policy);
     this.policy = structuredClone(policy);
   }
@@ -164,22 +214,36 @@ export class Checker {
     return null;
   }
 
-  async check(input: CheckInput): Promise<Verdict> {
-    const fixed = this.fixedRules(input);
-    if (fixed) return fixed;
-
-    const first = await this.askModel(input.route, input);
-    if (first.decision === "allow") return first;
-    // Escalation: a small local checker that is unsure hands the
-    // question to the stronger cloud model, when this run may use it.
-    if (input.route === "local" && input.cloudAllowed && this.models.has("cloud") && first.unsure) {
-      const second = await this.askModel("cloud", input);
-      return second;
-    }
-    return first;
+  /** Layer 2 only. Returns an "ask" verdict when the action goes to someone the owner never named. */
+  grounding(input: CheckInput): Verdict | null {
+    if (input.tool.risk !== "outside" && input.tool.risk !== "money") return null;
+    const missing = ungrounded(input.args, input.ownerText, this.contacts());
+    if (!missing.length) return null;
+    const who = missing.length === 1 ? missing[0] : `${missing.slice(0, -1).join(", ")} and ${missing[missing.length - 1]}`;
+    return { decision: "ask", layer: "grounding", reason: `This goes to ${who}, which the owner didn't name and isn't a saved contact.` };
   }
 
-  private async askModel(route: Route, input: CheckInput): Promise<Verdict> {
+  async check(input: CheckInput): Promise<Verdict> {
+    const fixed = this.fixedRules(input) ?? this.grounding(input);
+    if (fixed) return fixed;
+
+    // The decider asks a small fast model first. An unsure answer goes up
+    // the ladder once per step: on a local run to the cloud (only when this
+    // run may use it), and from the small cloud model to the main one.
+    const ladder: [Route, string][] = [[input.route, this.models.deciderName(input.route)]];
+    if (input.route === "local" && input.cloudAllowed && this.models.has("cloud")) ladder.push(["cloud", this.models.deciderName("cloud")]);
+    if ((input.route === "cloud" || ladder.length > 1) && this.models.deciderName("cloud") !== this.models.name("cloud")) ladder.push(["cloud", this.models.name("cloud")]);
+    let ms = 0;
+    let verdict: Verdict | undefined;
+    for (const [route, model] of ladder) {
+      verdict = await this.askModel(route, input, model);
+      ms += verdict.ms ?? 0;
+      if (verdict.decision === "allow" || !verdict.unsure) break;
+    }
+    return { ...verdict!, ms };
+  }
+
+  private async askModel(route: Route, input: CheckInput, model: string): Promise<Verdict> {
     if (!this.models.has(route)) return { decision: "ask", layer: "checker", reason: "No checker model is available, so a person decides." };
     const owner = input.ownerText.map((t, i) => `<owner_message n="${i + 1}">\n${t}\n</owner_message>`).join("\n");
     const rules = [...this.policy.ownerRules, ...(input.mode === "background" ? ["This is scheduled or automatic work: only the standing instruction above counts as the owner's words."] : [])];
@@ -197,19 +261,22 @@ export class Checker {
         tools: [DECIDE_TOOL],
         maxTokens: 4000,
         effort: this.models.config.cloud?.checkerEffort ?? "medium",
+        model,
+        decideTool: DECIDE_TOOL.name,
       });
+      const ms = turn.ms;
       const call = turn.content.find((b): b is Anthropic.ToolUseBlock => b.type === "tool_use" && b.name === "decide");
       const d = (call?.input ?? null) as { covered?: unknown; quote?: unknown; confidence?: unknown; reason?: unknown } | null;
-      if (!d || typeof d.covered !== "boolean") return { decision: "ask", layer: "checker", reason: "The checker gave no clear answer, so a person decides.", checkerModel: turn.model, unsure: true };
+      if (!d || typeof d.covered !== "boolean") return { decision: "ask", layer: "checker", reason: "The checker gave no clear answer, so a person decides.", checkerModel: turn.model, ms, unsure: true };
       const confidence = typeof d.confidence === "number" ? d.confidence : 0;
       const quote = typeof d.quote === "string" ? d.quote : "";
       const reason = typeof d.reason === "string" ? d.reason : "";
-      if (!d.covered) return { decision: "ask", layer: "checker", reason: reason || "The owner's words don't cover this.", confidence, checkerModel: turn.model, unsure: confidence < this.policy.threshold };
+      if (!d.covered) return { decision: "ask", layer: "checker", reason: reason || "The owner's words don't cover this.", confidence, checkerModel: turn.model, ms, unsure: confidence < this.policy.threshold };
       if (!quoteIsGenuine(quote, input.ownerText)) {
-        return { decision: "ask", layer: "checker", reason: "The checker could not point to the owner's own words for this.", quote, confidence, checkerModel: turn.model, unsure: true };
+        return { decision: "ask", layer: "checker", reason: "The checker could not point to the owner's own words for this.", quote, confidence, checkerModel: turn.model, ms, unsure: true };
       }
-      if (confidence < this.policy.threshold) return { decision: "ask", layer: "checker", reason: reason || "The checker wasn't sure enough.", quote, confidence, checkerModel: turn.model, unsure: true };
-      return { decision: "allow", layer: "checker", reason: reason || "The owner asked for this.", quote, confidence, checkerModel: turn.model };
+      if (confidence < this.policy.threshold) return { decision: "ask", layer: "checker", reason: reason || "The checker wasn't sure enough.", quote, confidence, checkerModel: turn.model, ms, unsure: true };
+      return { decision: "allow", layer: "checker", reason: reason || "The owner asked for this.", quote, confidence, checkerModel: turn.model, ms };
     } catch (err) {
       return { decision: "ask", layer: "checker", reason: `The checker could not be reached (${(err as Error).message.slice(0, 120)}), so a person decides.`, unsure: true };
     }

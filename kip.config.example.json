@@ -3,7 +3,7 @@
   "dataDir": "./data",
   "documents": "./documents",
   "models": {
-    "cloud": { "model": "claude-opus-5-5", "effort": "high", "checkerEffort": "medium" }
+    "cloud": { "model": "claude-opus-5-5", "deciderModel": "claude-haiku-5-5", "effort": "high", "checkerEffort": "medium" }
   },
   "policy": {
     "alwaysAsk": [],

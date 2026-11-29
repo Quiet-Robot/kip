@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Typecheck and test (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
+
+  installer:
+    name: Installer (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install from this checkout
+        run: |
+          git archive --format=tar.gz --prefix=kip/ -o "$RUNNER_TEMP/kip.tar.gz" HEAD
+          KIP_SOURCE="$RUNNER_TEMP/kip.tar.gz" KIP_DIR="$RUNNER_TEMP/kip-app" KIP_HOME="$RUNNER_TEMP/Kip" KIP_NO_START=1 sh install.sh
+          test -x "$RUNNER_TEMP/kip-app/bin/kip"
+          "$RUNNER_TEMP/kip-app/bin/kip" folder
+
+  installer-windows:
+    name: Installer (windows-latest)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install from this checkout
+        shell: pwsh
+        run: |
+          git archive --format=zip --prefix=kip/ -o "$env:RUNNER_TEMP\kip.zip" HEAD
+          $env:KIP_SOURCE = "$env:RUNNER_TEMP\kip.zip"
+          $env:KIP_DIR = "$env:RUNNER_TEMP\kip-app"
+          $env:KIP_HOME = "$env:RUNNER_TEMP\Kip"
+          $env:KIP_NO_START = "1"
+          ./install.ps1
+          if (-not (Test-Path "$env:RUNNER_TEMP\kip-app\bin\kip.cmd")) { throw "kip.cmd missing" }
+          & "$env:RUNNER_TEMP\kip-app\bin\kip.cmd" folder

@@ -107,6 +107,10 @@ kip.yourbusiness.com {
 systemctl reload caddy
 ```
 
+Add `KIP_TRUST_PROXY=1` to Kip's `.env` and restart Kip. Kip slows down
+password guessing per visitor, and behind Caddy it needs this to see each
+visitor's address instead of Caddy's.
+
 Open `https://kip.yourbusiness.com` and sign in with your name and the office
 password.
 

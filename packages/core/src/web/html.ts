@@ -86,6 +86,7 @@ p.lead{color:var(--muted);margin:0 0 20px}
 .pill.running{color:var(--warn)} .pill.waiting_approval{background:var(--signal);color:#fff;border-color:var(--signal)}
 .pill.done{color:var(--ok)} .pill.failed,.pill.stopped{color:var(--bad)}
 .btn{display:inline-block;border:1px solid var(--ink);background:var(--ink);color:var(--paper);border-radius:10px;padding:8px 14px;font:inherit;cursor:pointer;text-decoration:none}
+.linkish{border:0;background:none;padding:0;font:inherit;color:inherit;text-decoration:underline;cursor:pointer}
 .btn.light{background:transparent;color:var(--ink)}
 .btn.go{background:var(--signal);border-color:var(--signal);color:#fff}
 form.inline{display:inline}
@@ -117,6 +118,6 @@ export function page(opts: { title: string; active?: string; user?: string; wait
 <title>${opts.title} · Kip</title>${opts.refresh ? raw(`<meta http-equiv="refresh" content="${opts.refresh}">`) : ""}<style>${raw(CSS)}</style></head>
 <body><header class="top"><a class="brand" href="/">${LOGO} kip</a><span class="muted small">for ${opts.business}</span>
 ${opts.user ? html`<nav>${nav.map(([href, label]) => html`<a href="${href}" class="${opts.active === href ? "on" : ""}">${label}${href === "/approvals" && opts.waiting ? html`<span class="count">${opts.waiting}</span>` : ""}</a>`)}</nav>
-<span style="margin-left:auto" class="small muted">${opts.user} · <a href="/logout">Sign out</a></span>` : ""}</header>
+<span style="margin-left:auto" class="small muted">${opts.user} · <form method="post" action="/logout" style="display:inline"><button class="linkish">Sign out</button></form></span>` : ""}</header>
 <main>${body}</main></body></html>`.s;
 }

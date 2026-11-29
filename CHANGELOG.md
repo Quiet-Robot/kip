@@ -26,6 +26,15 @@ All notable changes to Kip are listed here. Kip follows
   `"trustDeclaredRisk": true` for an integration you wrote or reviewed. If you
   have a custom integration, list its read-only actions under `risk` so they
   keep running without a check.
+- **Sign-in hardening.** Signing out is now a button (a form post), so a link
+  on another site can't sign anyone out. Without `KIP_SECRET`, the cookie
+  signing key is random at each start instead of being worked out from the
+  office password; `kip setup` already writes one. Behind your own reverse
+  proxy, set `KIP_TRUST_PROXY=1` so the wrong-password limiter counts each
+  visitor instead of the proxy. A sign-in gateway's signed request that
+  changes something is accepted once. `send_email` only reuses a draft from
+  the same piece of work. Kip prints a clear warning at start when
+  `KIP_ALLOW_UNSAFE_LOCAL_EXEC=1`.
 - **The demo uses Claude when you have an API key.** With `ANTHROPIC_API_KEY`
   in `.env` or the environment, `kip demo` answers with Claude Haiku
   (`KIP_DEMO_MODEL` to change it). Without a key, the scripted demo now handles

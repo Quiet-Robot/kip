@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Quiet Robot LLC
 // The owner's web app and Kip's HTTP API.
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { Hono, type Context } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import { secureHeaders } from "hono/secure-headers";
@@ -26,8 +26,14 @@ const KIND_WORDS: Record<Risk, string> = { read: "Looks something up", draft: "D
 export interface ServerOptions {
   /** Shared office password for the web app. Required. */
   password: string;
-  /** Signs session cookies. Defaults to a value derived from the password. */
+  /** Signs session cookies. Without it a fresh one is made at each start, so sign-ins end when Kip restarts. */
   secret?: string;
+  /**
+   * Set when Kip sits behind a reverse proxy you run (KIP_TRUST_PROXY=1). The
+   * sign-in limiter then counts by the address the proxy reports in
+   * X-Forwarded-For instead of the proxy's own address.
+   */
+  trustProxy?: boolean;
   /** Bearer token for the JSON API. Optional. */
   apiToken?: string;
   /**
@@ -73,7 +79,8 @@ export function createServer(kip: Kip, opts: ServerOptions) {
     throw new Error("KIP_GATEWAY_SECRET must be at least 32 characters.");
   }
   const app = new Hono();
-  const secret = opts.secret ?? createHmac("sha256", "kip-session").update(opts.password).digest("hex");
+  // Never derived from the password: a cookie would then let someone test password guesses offline.
+  const secret = opts.secret || randomBytes(32).toString("hex");
   const business = kip.config.business.name;
 
   // No outside scripts, no framing, no sniffing. Pages use inline CSS only.
@@ -85,7 +92,12 @@ export function createServer(kip: Kip, opts: ServerOptions) {
 
   // Slow down password guessing: after 5 wrong tries from one address, wait.
   const failures = new Map<string, { count: number; until: number }>();
-  const addressOf = (c: Context) => { try { return getConnInfo(c).remote.address ?? "local"; } catch { return "local"; } };
+  const addressOf = (c: Context) => {
+    // The last entry is the one our own proxy added; earlier ones are whatever the caller sent.
+    const forwarded = opts.trustProxy ? c.req.header("x-forwarded-for")?.split(",").pop()?.trim() : undefined;
+    if (forwarded) return forwarded;
+    try { return getConnInfo(c).remote.address ?? "local"; } catch { return "local"; }
+  };
 
   const fromCookie = (c: Context): string | null => {
     const v = getCookie(c, "kip_session");
@@ -97,6 +109,9 @@ export function createServer(kip: Kip, opts: ServerOptions) {
   };
   // A gateway sign-in is recorded once an hour per person, not on every page.
   const gatewaySeen = new Map<string, number>();
+  // A signed request that changes something is accepted once, so a captured one can't be sent again.
+  const usedSignatures = new Map<string, number>();
+  const checked = new WeakSet<Request>();
   const fromGateway = (c: Context): string | null => {
     if (!opts.gatewaySecret) return null; // headers are ignored unless a secret is set
     const user64 = c.req.header("x-kip-gateway-user");
@@ -108,6 +123,13 @@ export function createServer(kip: Kip, opts: ServerOptions) {
     if (!safeEq(gatewaySignature(opts.gatewaySecret, user64, ts, c.req.method, url.pathname + url.search), sig)) return null;
     const name = Buffer.from(user64, "base64url").toString("utf8").trim().slice(0, 60);
     if (!name) return null;
+    if (c.req.method !== "GET" && c.req.method !== "HEAD" && !checked.has(c.req.raw)) {
+      const now = Date.now();
+      for (const [k, until] of usedSignatures) if (until < now) usedSignatures.delete(k);
+      if (usedSignatures.has(sig)) return null;
+      usedSignatures.set(sig, now + 2 * GATEWAY_MAX_AGE_MS);
+      checked.add(c.req.raw);
+    }
     const last = gatewaySeen.get(name) ?? 0;
     if (Date.now() - last > 3_600_000) {
       gatewaySeen.set(name, Date.now());
@@ -187,7 +209,14 @@ export function createServer(kip: Kip, opts: ServerOptions) {
     kip.audit.log("person.signed_in", {}, { actor: `person:${name}` });
     return c.redirect("/");
   });
-  app.get("/logout", (c) => { deleteCookie(c, "kip_session", { path: "/" }); return c.redirect("/login"); });
+  // Signing out is a form post, so a link or image on another site can't sign someone out.
+  app.post("/logout", (c) => {
+    const origin = c.req.header("origin");
+    if (origin && new URL(origin).host !== new URL(c.req.url).host) return c.text("Cross-site request refused", 403);
+    deleteCookie(c, "kip_session", { path: "/" });
+    return c.redirect("/login");
+  });
+  app.get("/logout", (c) => c.redirect("/"));
 
   app.use("*", async (c, next) => {
     if (!who(c)) return c.redirect("/login");
@@ -279,7 +308,7 @@ export function createServer(kip: Kip, opts: ServerOptions) {
     const changes = Object.fromEntries(Object.entries(b).filter(([k, v]) => k.startsWith("edit_") && typeof v === "string").map(([k, v]) => [k.slice(5), v as string]));
     const res = await kip.engine.decide(c.req.param("id"), b.decision === "approve", who(c)!, b.note ? String(b.note) : undefined, b.decision === "approve" ? changes : undefined);
     const back = String(b.back ?? "/approvals");
-    return res.ok ? c.redirect(back.startsWith("/") && !back.startsWith("//") ? back : "/approvals")
+    return res.ok ? c.redirect(/^\/(?![\/\\])[^\\\u0000-\u001f]*$/.test(back) ? back : "/approvals")
       : render(c, "Needs your OK", "/approvals", html`<h1>That didn't go through</h1><p class="lead">${res.message}</p><p><a class="btn light" href="/approvals">Back</a></p>`, undefined, 409);
   });
 

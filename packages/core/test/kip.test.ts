@@ -560,6 +560,12 @@ test("web app: a sign-in gateway can sign people in, and its headers are ignored
     assert.equal((await app.request("/runs", { headers: headersFor("Dana", "/") })).status, 302, "signed for another path");
     assert.equal((await app.request("/notes", { method: "POST", headers: headersFor("Dana", "/notes") })).status, 302, "signed for another method");
 
+    // A signed request that changes something works once; the same one sent again is refused.
+    const post = { method: "POST", headers: { ...headersFor("Dana", "/notes", { method: "POST" }), "content-type": "application/x-www-form-urlencoded" }, body: "text=Closed+Mondays" };
+    const first = await app.request("/notes", post);
+    assert.ok(first.status === 302 && first.headers.get("location") !== "/login", "first use goes through");
+    assert.equal((await app.request("/notes", post)).headers.get("location"), "/login", "a replay is not signed in");
+
     const plain = createServer(kip, { password: "correct horse" });
     assert.equal((await plain.request("/", { headers: headersFor("Dana", "/") })).status, 302, "headers ignored without a secret");
   } finally { await kip.close(); await fake.stop(); }
@@ -701,5 +707,23 @@ test("approval cards: plain words for a spreadsheet change, and one column can b
     assert.equal(dec.status, 302);
     await waitFor(kip, r0.id, ["done"]);
     assert.deepEqual(saved, { file: "schedule-this-week.csv", row: 11, values: { customer: "Lakeside Cafe (Mei Tanaka)", address: "140 Main Street", job: "Kitchen floor drain backing up" } });
+  } finally { await kip.close(); await fake.stop(); }
+});
+
+test("web app: signing out needs a form post, and cookies from before a restart stop working", async () => {
+  const { fake, kip } = await makeKip(() => [text("ok")]);
+  try {
+    const app = createServer(kip, { password: "correct horse" });
+    const signIn = await app.request("/login", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "name=Dana&password=correct+horse" });
+    const cookie = signIn.headers.get("set-cookie")!.split(";")[0];
+    assert.equal((await app.request("/", { headers: { cookie } })).status, 200);
+    const viaLink = await app.request("/logout", { headers: { cookie } });
+    assert.equal(viaLink.headers.get("set-cookie"), null, "a plain link doesn't sign anyone out");
+    assert.equal((await app.request("/logout", { method: "POST", headers: { cookie, origin: "https://elsewhere.test" } })).status, 403);
+    const out = await app.request("/logout", { method: "POST", headers: { cookie } });
+    assert.match(out.headers.get("set-cookie") ?? "", /kip_session=;/);
+    // Without KIP_SECRET the signing key is random per start, never worked out from the password.
+    const restarted = createServer(kip, { password: "correct horse" });
+    assert.equal((await restarted.request("/", { headers: { cookie } })).status, 302);
   } finally { await kip.close(); await fake.stop(); }
 });

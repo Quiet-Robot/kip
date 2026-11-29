@@ -38,6 +38,8 @@ console.log("\nKip uses Claude for its thinking. Get an API key at https://conso
 const apiKey = await ask("Claude API key (starts with sk-ant-, leave blank to add later)", env.ANTHROPIC_API_KEY ?? process.env.ANTHROPIC_API_KEY ?? "", true);
 
 const documents = await ask("\nFolder with your documents (price sheets, policies, FAQs)", cfg?.documents ?? "./documents");
+const hasPlugins = (cfg?.integrations ?? []).some((i: { use?: string }) => i.use);
+const plugins = /^y/i.test(await ask("Turn on the free plugins for spreadsheets, documents and invoices? (y/n)", cfg && !hasPlugins ? "n" : "y"));
 rl?.close();
 
 // ---- .env: secrets and machine settings ----
@@ -71,6 +73,17 @@ const config = cfg ?? {
 };
 config.business = { ...(config.business ?? {}), name: business };
 config.documents = documents;
+// Free plugins: each works in its own folder, and anything that changes a file asks first.
+// Email and calendar need passwords; docs/PLUGINS.md shows how to add them.
+if (plugins) {
+  config.integrations ??= [];
+  const add = (entry: { name: string; use: string; env: Record<string, string> }) => {
+    if (!config.integrations.some((i: { name: string; use?: string }) => i.name === entry.name || i.use === entry.use)) config.integrations.push(entry);
+  };
+  add({ name: "sheets", use: "spreadsheets", env: { SHEETS_FOLDER: "./spreadsheets" } });
+  add({ name: "documents", use: "documents", env: { DOCUMENTS_FOLDER: documents } });
+  add({ name: "invoices", use: "invoices", env: { INVOICES_FOLDER: "./invoices", BUSINESS_NAME: business } });
+}
 writeFileSync("kip.config.json", JSON.stringify({ business: config.business, ...config }, null, 2) + "\n");
 
 // ---- documents folder with one example so the first question has an answer ----
@@ -91,5 +104,6 @@ sheets, policies, contracts and FAQs (PDF, Word, text, Markdown, CSV or HTML).
 console.log(`
 Done. Kip is set up for ${business}.
 ${madePassword ? `\n  Your office password is:  ${password}\n  (It's saved in .env. Share it only with people who should use Kip.)\n` : ""}${apiKey ? "" : "\n  No Claude key yet: add ANTHROPIC_API_KEY to .env when you have one.\n"}
+${plugins ? "Spreadsheets, documents and invoices are on. Put your Excel and CSV files in ./spreadsheets.\nTo connect email or a calendar, see docs/PLUGINS.md.\n" : ""}
 Start Kip with:   ${cmd("start")}
 `);

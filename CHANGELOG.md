@@ -18,6 +18,14 @@ All notable changes to Kip are listed here. Kip follows
   too early, the wrong person, planted instructions). `npm run eval:decide`
   grades a decision model on them and fails if it allows anything it
   shouldn't.
+- **Free plugins** for spreadsheets, documents, invoices, email and calendar
+  ([setup guide](docs/PLUGINS.md)). Each is an MCP server that comes with Kip;
+  turn one on with `"use"` in `kip.config.json`. `kip setup` turns on
+  spreadsheets, documents and invoices for new installs.
+- Integrations can suggest their own risk level and approval-card label; the
+  business's config still wins.
+- Integration settings can read passwords from `.env` with `"${NAME}"`, so
+  they stay out of `kip.config.json`.
 
 ## 0.1.0 (2026-11-29)
 

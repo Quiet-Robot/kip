@@ -22,6 +22,9 @@
   "schedules": [],
   "plugins": [],
   "integrations": [
+    { "name": "sheets", "use": "spreadsheets", "env": { "SHEETS_FOLDER": "./spreadsheets" } },
+    { "name": "documents", "use": "documents", "env": { "DOCUMENTS_FOLDER": "./documents" } },
+    { "name": "invoices", "use": "invoices", "env": { "INVOICES_FOLDER": "./invoices", "BUSINESS_NAME": "Your Business", "INVOICE_TAX_RATE": "0" } },
     {
       "name": "tickets",
       "command": "npx",

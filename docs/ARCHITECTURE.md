@@ -47,7 +47,7 @@ page as "log altered at entry N".
 | `models.ts` | Cloud (Claude, default `claude-opus-5-5`, server-side fallbacks on) and local (any server that speaks the Anthropic Messages API: vLLM, Ollama, llama.cpp, LM Studio). |
 | `sandbox.ts` | Runs code in Quiet Robot Sandboxes: one sandbox per step, no internet, destroyed after. `local-dev` runs code on the host and is off unless a developer turns it on. |
 | `tools/builtin.ts` | Documents search (SQLite full-text), contacts, email drafts and sending, code in a sandbox, notes. |
-| `integrations.ts` | Loads MCP servers from config. Each tool gets a risk level and a plain-language label. |
+| `integrations.ts` | Loads MCP servers from config, including the free plugins in `packages/plugins` (`"use"`). Each tool gets a risk level and a plain-language label. |
 | `audit.ts` | Hash-chained activity log with verify and export. |
 | `web/` | The owner's web app (server-rendered, no outside requests) and the JSON API and webhooks. |
 | `db.ts` | One SQLite file (`node:sqlite`, no native modules). |
@@ -85,7 +85,9 @@ Kip's approach to permission builds on ideas published by others:
 2. ✅ Built-in tools, Sandboxes runner, MCP integrations, owner web app, webhooks, schedules.
 3. ✅ Plugins for add-on jobs and tools (Quiet Robot's ready-made jobs for quoting,
    intake, follow-ups and document answers ship as a separate add-on).
-4. Next: real mail (SMTP or Gmail via an integration), PDF and Word text extraction,
+4. ✅ Free plugins: spreadsheets, documents (PDF and Word), invoices, email
+   (IMAP and SMTP) and calendar (CalDAV), each an MCP server.
+5. Next: Google and Microsoft sign-in for Gmail, Outlook and their calendars,
    per-person accounts, a real local model on a client box, an eval set of real
    tool calls with planted-context attacks (run against the local and cloud checkers).
-5. Then: packaging (Docker image, installer for an office mini PC).
+6. Then: packaging (Docker image, installer for an office mini PC).

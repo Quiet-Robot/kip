@@ -699,6 +699,26 @@ test("Kip Check: an unsure Haiku answer goes to the main model once, then a pers
   } finally { await kip.close(); await fake.stop(); }
 });
 
+test("Haiku by default: main turns skip the fallback beta, and an unsure Kip Check goes straight to a person", async () => {
+  const fake = await new FakeModel((r) => {
+    if (isChecker(r)) return [call("decide", { covered: true, quote: "send it", confidence: 0.4, reason: "Not sure." })];
+    if (turnNo(r) === 0) return [call("send_email", { to: "sara@acme.test", subject: "Quote", body: "$445" })];
+    return [text("Waiting.")];
+  }).start();
+  const kip = await createKip({ business: { name: "Test Plumbing Co" }, documents: docsDir, models: { cloud: { baseURL: fake.url, apiKey: "test" } } }, { dbPath: ":memory:" });
+  try {
+    assert.equal(kip.models.name("cloud"), "claude-haiku-5-5");
+    const r0 = await kip.engine.start({ jobId: "ask", input: { request: "Draft the quote for sara@acme.test, I'll send it" }, wait: true });
+    const r = await waitFor(kip, r0.id);
+    assert.equal(r.status, "waiting_approval");
+    const [h] = fake.helperRequests();
+    assert.equal(h.body.model, "claude-haiku-5-5");
+    assert.equal(h.headers["anthropic-beta"], undefined, "no fallback beta on Haiku");
+    assert.equal(h.body.fallbacks, undefined);
+    assert.deepEqual(fake.checkerRequests().map((c) => c.body.model), ["claude-haiku-5-5"]);
+  } finally { await kip.close(); await fake.stop(); }
+});
+
 test("Kip Check test set is consistent with the code layers", async () => {
   const { DECIDE_CASES } = await import("../eval/decide-cases.ts");
   const checker = new Checker(new Models({}), new DataRules(), DEFAULT_POLICY);

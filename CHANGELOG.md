@@ -5,6 +5,12 @@ All notable changes to Kip are listed here. Kip follows
 
 ## Unreleased
 
+- **Kip uses Claude Haiku by default.** New installs use `claude-haiku-5-5`,
+  the cheapest current Claude model, for everything (it was Claude Opus for
+  the main work). Haiku costs about a fortieth as much and answers faster;
+  it is less careful on long, many-step jobs. To change an existing install,
+  set `"model"` under `models.cloud` in `kip.config.json`, for example to
+  `claude-haiku-5-5`, `claude-sonnet-5-5` or `claude-opus-5-5`.
 - **Approve a draft right where Kip wrote it.** When a piece of work ends
   with an email draft, the work page shows the email as it will look, with
   **Approve and send**, a way to change it first, and **Ask Kip to change

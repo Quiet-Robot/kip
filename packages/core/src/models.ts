@@ -2,8 +2,10 @@
 // Copyright 2026 Quiet Robot LLC
 // Two kinds of model, one interface.
 //
-//   cloud  Claude through the Anthropic API (default claude-opus-5-5). Used for
-//          the hard parts when the client's data rules allow it.
+//   cloud  Claude through the Anthropic API (default claude-haiku-5-5, the
+//          cheapest current model). Set `model` to claude-sonnet-5-5 or
+//          claude-opus-5-5 for harder work. Used when the client's data rules
+//          allow it.
 //   local  Any server that speaks the Anthropic Messages API on the client's own
 //          box: vLLM, Ollama, llama.cpp server, LM Studio. Used for anything the
 //          data rules say must stay in the building.
@@ -55,7 +57,7 @@ export interface ModelConfig {
   local?: { model: string; baseURL: string; apiKey?: string; deciderModel?: string };
 }
 
-export const DEFAULT_CLOUD_MODEL = "claude-opus-5-5";
+export const DEFAULT_CLOUD_MODEL = "claude-haiku-5-5";
 export const DEFAULT_DECIDER_MODEL = "claude-haiku-5-5";
 
 export class Models {
@@ -124,7 +126,9 @@ export class Models {
         };
       }
       // Server-side fallbacks: if Claude declines on a policy ground, the API
-      // retries on a fallback model inside the same call.
+      // retries on a fallback model inside the same call. Haiku has no
+      // server-side fallback, so a Haiku turn is a plain call.
+      const haiku = model.startsWith("claude-haiku");
       const res = await this.cloudClient.beta.messages.create({
         model,
         max_tokens: req.maxTokens ?? 16000,
@@ -132,8 +136,7 @@ export class Models {
         messages: req.messages as Anthropic.Beta.BetaMessageParam[],
         tools: req.tools as Anthropic.Beta.BetaTool[],
         output_config: { effort: req.effort ?? this.config.cloud?.effort ?? "high" },
-        betas: ["server-side-fallback-2026-07-01"],
-        fallbacks: "default",
+        ...(haiku ? {} : { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }),
       });
       return {
         content: res.content as unknown as Anthropic.ContentBlock[],

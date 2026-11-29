@@ -7,11 +7,14 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { fileURLToPath } from "node:url";
 import type { Risk, Tool } from "./tools/types.ts";
 import { clip } from "./tools/types.ts";
 
 export interface IntegrationConfig {
   name: string;
+  /** One of the free plugins that come with Kip, e.g. "spreadsheets". Kip starts it itself; set it up with `env`. */
+  use?: string;
   /** Start a local MCP server as a child process... */
   command?: string;
   args?: string[];
@@ -33,19 +36,38 @@ export interface LoadedIntegration {
 
 const safeName = (s: string) => s.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 60);
 
+/** The free plugins in packages/plugins. Only these names can be used with `use`. */
+export const BUNDLED_PLUGINS = ["spreadsheets", "documents", "invoices", "email", "calendar"] as const;
+const RISKS: Risk[] = ["read", "draft", "compute", "change", "outside", "money"];
+/** Must match KIP_META in packages/integrations. */
+const KIP_META = "quietrobot.com/kip";
+
+/** How to start a bundled plugin: this Node, with tsx, from wherever Kip is installed. */
+export function bundledPluginCommand(use: string): { command: string; args: string[] } {
+  if (!(BUNDLED_PLUGINS as readonly string[]).includes(use)) {
+    throw new Error(`Kip has no plugin called "${use}". The free plugins are: ${BUNDLED_PLUGINS.join(", ")}.`);
+  }
+  const server = fileURLToPath(new URL(`../../plugins/src/${use}.ts`, import.meta.url));
+  return { command: process.execPath, args: ["--disable-warning=ExperimentalWarning", "--import", import.meta.resolve("tsx"), server] };
+}
+
 export async function loadIntegration(cfg: IntegrationConfig): Promise<LoadedIntegration> {
   const client = new Client({ name: "kip", version: "0.1.0" });
+  const start = cfg.use ? bundledPluginCommand(cfg.use) : { command: cfg.command!, args: cfg.args ?? [] };
   const transport = cfg.url
     ? new StreamableHTTPClientTransport(new URL(cfg.url), { requestInit: { headers: cfg.headers ?? {} } })
-    : new StdioClientTransport({ command: cfg.command!, args: cfg.args ?? [], env: { PATH: process.env.PATH ?? "", ...(cfg.env ?? {}) }, stderr: "pipe" });
+    : new StdioClientTransport({ ...start, env: { PATH: process.env.PATH ?? "", ...(cfg.env ?? {}) }, stderr: "pipe" });
   await client.connect(transport);
   const listed = await client.listTools();
   const tools: Tool[] = listed.tools.map((t) => {
     const fullName = safeName(`${cfg.name}__${t.name}`);
-    const label = cfg.labels?.[t.name];
+    // What the integration suggests. The business's config always wins.
+    const meta = (t._meta?.[KIP_META] ?? {}) as { risk?: unknown; label?: unknown };
+    const suggested = RISKS.includes(meta.risk as Risk) ? (meta.risk as Risk) : undefined;
+    const label = cfg.labels?.[t.name] ?? (typeof meta.label === "string" ? meta.label : undefined);
     return {
       source: cfg.name,
-      risk: cfg.risk?.[t.name] ?? (t.annotations?.readOnlyHint ? "read" : "outside"),
+      risk: cfg.risk?.[t.name] ?? suggested ?? (t.annotations?.readOnlyHint ? "read" : "outside"),
       spec: {
         name: fullName,
         description: `[${cfg.name}] ${t.description ?? t.name}`,

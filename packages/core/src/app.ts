@@ -16,6 +16,7 @@ import { sandboxFromEnv, type SandboxRunner } from "./sandbox.ts";
 import { DecisionShare, shareFromEnv, type ShareConfig } from "./sharing.ts";
 import { builtinTools, indexFolder, type Mailer } from "./tools/builtin.ts";
 import type { Tool } from "./tools/types.ts";
+import { reviewerFrom, type Reviewer } from "./reviewer.ts";
 
 export interface KipConfig {
   business: { name: string };
@@ -32,7 +33,7 @@ export interface KipConfig {
   schedules?: { job: string; everyMinutes: number; input?: Record<string, string> }[];
   /** Jobs that may be started by a web form or another system: job id -> secret token. */
   webhooks?: Record<string, string>;
-  /** Modules exporting extra `jobs` and/or `tools` (e.g. a private package of ready-made jobs). Loaded by the server. */
+  /** Modules exporting extra `jobs`, `tools` and/or a `reviewer` (e.g. a private package of ready-made jobs). Loaded by the server. */
   plugins?: string[];
   /**
    * Set by `kip demo`: shows a demo banner. "scripted" means a stand-in plays the
@@ -74,7 +75,9 @@ export function loadConfig(path: string): KipConfig {
   return raw as KipConfig;
 }
 
-export async function createKip(config: KipConfig, opts: { jobs?: Job[]; extraTools?: Tool[]; sandbox?: SandboxRunner; mailer?: Mailer; dbPath?: string; share?: ShareConfig | null; fetch?: typeof fetch } = {}): Promise<Kip> {
+export async function createKip(config: KipConfig, opts: { jobs?: Job[]; extraTools?: Tool[]; sandbox?: SandboxRunner; mailer?: Mailer; dbPath?: string; share?: ShareConfig | null; fetch?: typeof fetch;
+  /** Used instead of the reviewer policy.reviewer describes, when policy.reviewer is on (a plugin's private model, say). */
+  reviewer?: Reviewer } = {}): Promise<Kip> {
   const dataDir = resolve(config.dataDir ?? "./data");
   const db = openDb(opts.dbPath ?? resolve(dataDir, "kip.db"));
   const audit = new Audit(db);
@@ -99,6 +102,10 @@ export async function createKip(config: KipConfig, opts: { jobs?: Job[]; extraTo
   const canRunCode = !!opts.sandbox || !!process.env.QR_API_KEY || process.env.KIP_ALLOW_UNSAFE_LOCAL_EXEC === "1";
   const tools = [...builtinTools({ mailer: opts.mailer, canRunCode }), ...(opts.extraTools ?? []), ...integrations.flatMap((i) => i.tools)];
   const jobs = [askKip, ...(opts.jobs ?? [])];
+  // A rule whose own examples come out wrong stops Kip here, before it decides anything.
+  checker.checkExamples(tools);
+  checker.reviewer = checker.reviewerSettings.on ? (opts.reviewer ?? reviewerFrom(checker.reviewerSettings, models, process.env, opts.fetch)) : null;
+  if (checker.reviewer) audit.log("reviewer.on", { reviewer: checker.reviewer.name, where: checker.reviewer.where, mayApprove: checker.reviewerSettings.mayApprove, mayDeny: checker.reviewerSettings.mayDeny }, { actor: "system" });
 
   if (config.documents && existsSync(config.documents)) {
     const r = await indexFolder(db, resolve(config.documents));

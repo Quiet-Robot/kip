@@ -96,9 +96,15 @@ to change them.
 * **You can add your own rules.** Write if-then rules in `kip.config.json`
   ("refuse invoice lines over $2,000", "let Kip update this week's schedule") and
   Kip works them out exactly, without AI, before anything else is asked. A
-  rule that can't tell from an action never lets it through. Your own code can
-  also ask Kip's decision engine multiple-choice questions through the API.
-  See [docs/RULES.md](docs/RULES.md).
+  rule that can't tell from an action never lets it through. Rules can also say
+  which commands always run, ask or are refused, and carry examples that Kip
+  tests every time it starts. Your own code can also ask Kip's decision engine
+  multiple-choice questions through the API. See [docs/RULES.md](docs/RULES.md).
+* **Fewer questions, if you want them.** Turn on Kip's reviewer and a second,
+  cheaper AI looks at actions Kip Check wasn't sure about before you're asked:
+  it can approve low-risk changes you clearly asked for and refuse risky ones,
+  and everything else still comes to you with its note. Money, private data
+  and new recipients always come to you.
 * **Your private data stays private.** Kip recognizes Social Security numbers,
   card numbers, bank details, passwords and health record numbers. It hides
   them from cloud AI, keeps some on your own machine only, and won't let them
@@ -255,7 +261,7 @@ npm run dev  # restarts when you change code
 | `packages/plugins` | The free plugins: spreadsheets, documents, invoices, email, calendar |
 | `apps/kip` | The Kip server, `npm run setup` and `npm run demo` |
 | `docs/ARCHITECTURE.md` | How it works |
-| `docs/RULES.md` | Logic rules and Kip Decide |
+| `docs/RULES.md` | Logic and command rules, Kip's reviewer, and Kip Decide |
 
 A Dockerfile is included but is experimental; see the comments at its top.
 Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). To report

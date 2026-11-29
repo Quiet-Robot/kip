@@ -22,6 +22,8 @@ their own cloud account. Code it writes runs in Quiet Robot Sandboxes.
                  │     3. small decision model: "do the owner's words cover this?"          │
                  │        sees owner words + rules + action only; must quote; server         │
                  │        verifies quote; unsure = ask; local unsure → escalate to Claude    │
+                 │     4. reviewer (optional): risk + authorization for what 3 held;        │
+                 │        code approves only low risk with a real quote, refuses only high   │
                  │          │                                                               │
                  │   allow ─┼─▶ run tool (built-in, Sandboxes, or MCP integration)          │
                  │   block ─┼─▶ "not allowed: why" back to the model                        │
@@ -43,6 +45,8 @@ page as "log altered at entry N".
 |---|---|
 | `engine.ts` | The persisted loop. Saves the conversation after every step, so a run can wait hours for an OK and survive a restart. Checks all tool calls of a turn at the same time, runs the allowed ones in order, and holds the turn until every call has an answer, then sends all results back in one message. |
 | `checker.ts` | Kip Check: fixed rules and the owner's logic rules, then the grounding check (every recipient must be named by the owner or be a saved contact), then the isolated decision model with the quote check. The decision model is small and fast (`deciderModel`, default `claude-haiku-5-5`, forced to answer through one strict `decide` call with thinking off); an unsure answer goes to the main model once, then to a person. |
+| `reviewer.ts` | Kip's reviewer, off by default: a second, cheaper model looks at what the decision model held and gives a risk level, how clearly the owner authorized it, and approve, deny or hold. Code approves only low-risk actions of kinds the owner allows, with a verified quote; refuses only high-risk ones; everything else, and any failure or timeout, goes to a person. Pluggable: Claude, a reviewer server (`url`), or a plugin's own model. |
+| `commands.ts` | Reads the shell commands in an action (POSIX quoting and separators; anything it can't read for sure is "can't tell") and matches them against command patterns for the logic rules. |
 | `logic.ts` | The owner's logic rules: tests combined with all/any/not in three values (yes, no, can't tell), validated at startup. Block and ask rules run after the first fixed rules, allow rules after the grounding check; "can't tell" never allows (docs/RULES.md). |
 | `decide.ts` | Kip Decide: multiple-choice questions from the owner's own code (`POST /api/decide`), answered by the decider model through a forced tool whose answer is an enum, with the same ladder and data rules. Up to 20 at once, in parallel. |
 | `calibration.ts` | Compares a model's stated confidence with how often it was right (buckets, calibration error, Brier score, safe threshold). Used by `npm run eval:decide`. |
@@ -67,6 +71,13 @@ Kip's approach to permission builds on ideas published by others:
   action and use it once; limit background work to reads and drafts; learn
   memory only from the owner's own messages. Kip reimplements these ideas in
   its own code; no Nod code is used.
+* **OpenAI Codex** (Apache-2.0, [github.com/openai/codex](https://github.com/openai/codex)):
+  command rules written as the first words of a command with alternatives,
+  where the strictest matching rule wins; example commands that each rule must
+  and must not match, checked when the rules load; and an automatic reviewer
+  that assesses risk and the user's authorization before a person is asked,
+  and fails closed. Kip adapts these ideas for office work in its own code; no
+  Codex code is used.
 * **Typed decision models and their evaluations**: ask the checker one typed
   question (covered or not, a quote, a confidence) and let the application's
   code enforce the policy; escalate only low-confidence answers to a bigger

@@ -24,7 +24,18 @@
 //
 // An allow rule can never get past the fixed rules (money, private data,
 // background sends) or the recipient check; see checker.ts.
+//
+// Command tests ({"command": ["git", "push"]}) read the shell commands in an
+// action (see commands.ts). They too are read the careful way: inside a block
+// or ask rule any one command matching is enough, inside an allow rule every
+// command must match, and under a "not" the two swap.
+//
+// A rule may carry examples: actions it must match and actions it must not.
+// Kip works them out at startup and won't start if one comes out wrong, so a
+// rule is tested before it ever decides anything (an idea from the match and
+// not_match examples of Codex's execpolicy).
 import type { Risk } from "./tools/types.ts";
+import { patternProblem, patternWords, startsWithPattern, type CommandPattern, type Commands } from "./commands.ts";
 
 export type Truth = true | false | null;
 
@@ -61,15 +72,29 @@ export type Expr =
   | { mode: "owner" | "background" }
   | { recipients: "named" | "contacts" | "known" }
   | { ownerSaid: string | string[] }
+  | { command: CommandPattern }
   | ArgTest;
 
 export type RuleEffect = "allow" | "ask" | "block";
 
+/** An action written out for a rule's examples. */
+export interface RuleExample {
+  tool: string;
+  args?: Record<string, unknown>;
+  /** The action's risk. Default: the risk of the action with this name. */
+  risk?: Risk;
+  mode?: "owner" | "background";
+  /** What the owner said, for ownerSaid and recipients tests. */
+  ownerSaid?: string;
+}
+
 export interface LogicRule {
   if: Expr;
   then: RuleEffect;
-  /** Shown to the owner when the rule decides. */
+  /** Shown to the owner when the rule decides. For a block, say what to do instead. */
   why?: string;
+  /** Actions the rule must match, and actions it must not, checked at startup. */
+  examples?: { match?: RuleExample[]; notMatch?: RuleExample[] };
 }
 
 /** What a rule can look at for one action. */
@@ -85,6 +110,8 @@ export interface Facts {
    * was named by the owner, is a saved contact, or is either.
    */
   recipients: () => { named: boolean; contacts: boolean; known: boolean } | null;
+  /** The shell commands the action would run, each as its words: [] for none, null when code can't read them. */
+  commands?: () => Commands;
 }
 
 const RISKS: Risk[] = ["read", "draft", "compute", "change", "outside", "money"];
@@ -137,6 +164,11 @@ export function validateExpr(e: unknown, where: string, depth = 0): Expr {
     if (keys.length !== 1 || !strList(e.ownerSaid)) throw new RuleError(`${where}: "ownerSaid" takes a word or phrase, or a list of them`);
     return e as Expr;
   }
+  if ("command" in e) {
+    const problem = keys.length !== 1 ? `"command" must be the only key` : patternProblem(e.command);
+    if (problem) throw new RuleError(`${where}: ${problem}`);
+    return e as Expr;
+  }
   if ("arg" in e) {
     if (typeof e.arg !== "string" || !e.arg.trim()) throw new RuleError(`${where}: "arg" takes an argument name`);
     const ops = keys.filter((k) => k !== "arg");
@@ -166,14 +198,60 @@ export function validateRules(rules: unknown): LogicRule[] {
   return rules.map((r, i) => {
     const where = `policy.logic[${i}]`;
     if (!isObj(r)) throw new RuleError(`${where}: expected {"if": ..., "then": "allow" | "ask" | "block"}`);
-    const extra = Object.keys(r).filter((k) => !["if", "then", "why"].includes(k));
+    const extra = Object.keys(r).filter((k) => !["if", "then", "why", "examples"].includes(k));
     if (extra.length) throw new RuleError(`${where}: unknown key "${extra[0]}"`);
     if (!["allow", "ask", "block"].includes(r.then as string)) throw new RuleError(`${where}.then: "allow", "ask" or "block"`);
     if (r.why !== undefined && typeof r.why !== "string") throw new RuleError(`${where}.why: expected text`);
     validateExpr(r.if, `${where}.if`);
+    if (r.examples !== undefined) validateExamples(r.examples, `${where}.examples`);
     return r as unknown as LogicRule;
   });
 }
+
+function validateExamples(x: unknown, where: string) {
+  if (!isObj(x)) throw new RuleError(`${where}: expected {"match": [...], "notMatch": [...]}`);
+  const extra = Object.keys(x).filter((k) => k !== "match" && k !== "notMatch");
+  if (extra.length) throw new RuleError(`${where}: unknown key "${extra[0]}" (use "match" and "notMatch")`);
+  for (const k of ["match", "notMatch"] as const) {
+    const list = x[k];
+    if (list === undefined) continue;
+    if (!Array.isArray(list)) throw new RuleError(`${where}.${k}: expected a list of actions`);
+    list.forEach((ex, i) => {
+      const w = `${where}.${k}[${i}]`;
+      if (!isObj(ex) || typeof ex.tool !== "string" || !ex.tool) throw new RuleError(`${w}: an example needs "tool", like {"tool": "send_email", "args": {"to": "sara@acme.com"}}`);
+      const bad = Object.keys(ex).filter((key) => !["tool", "args", "risk", "mode", "ownerSaid"].includes(key));
+      if (bad.length) throw new RuleError(`${w}: unknown key "${bad[0]}"`);
+      if (ex.args !== undefined && !isObj(ex.args)) throw new RuleError(`${w}.args: expected an object`);
+      if (ex.risk !== undefined && !RISKS.includes(ex.risk as Risk)) throw new RuleError(`${w}.risk: one of ${RISKS.join(", ")}`);
+      if (ex.mode !== undefined && ex.mode !== "owner" && ex.mode !== "background") throw new RuleError(`${w}.mode: "owner" or "background"`);
+      if (ex.ownerSaid !== undefined && typeof ex.ownerSaid !== "string") throw new RuleError(`${w}.ownerSaid: expected text`);
+    });
+  }
+}
+
+/**
+ * Works out every rule's examples. `factsFor` turns an example into the facts
+ * Kip Check would see for it. Throws a RuleError naming the first example
+ * that comes out wrong.
+ */
+export function checkExamples(rules: LogicRule[], factsFor: (ex: RuleExample) => Facts) {
+  for (const [i, rule] of rules.entries()) {
+    const lean = leanOf(rule);
+    for (const k of ["match", "notMatch"] as const) {
+      for (const [j, ex] of (rule.examples?.[k] ?? []).entries()) {
+        const got = evaluate(rule.if, factsFor(ex), lean);
+        const want = k === "match";
+        if (got !== want) {
+          const said = got === null ? "can't tell" : got ? "matches" : "doesn't match";
+          throw new RuleError(`policy.logic[${i}].examples.${k}[${j}]: the rule ${said} this example, but it should${want ? "" : "n't"} match (${describeRule(rule)})`);
+        }
+      }
+    }
+  }
+}
+
+/** The careful reading for a rule: a block or ask rule leans toward yes, an allow rule toward no. */
+export const leanOf = (r: LogicRule): Lean => (r.then === "allow" ? "no" : "yes");
 
 /**
  * The value at a dotted path, or undefined when any step is missing. A "*"
@@ -237,11 +315,27 @@ function compare(v: unknown, op: string, want: unknown): Truth {
 const norm = (s: string) => s.toLowerCase().replace(/[‘’]/g, "'").replace(/\s+/g, " ");
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+/**
+ * Which answer is the careful one where a test sits. Most tests have one
+ * reading; a command test over several commands has two (any or every), and
+ * takes the one that leans this way.
+ */
+export type Lean = "yes" | "no";
+
 /** Works out one formula for one action: true, false, or null (can't tell). */
-export function evaluate(e: Expr, f: Facts): Truth {
-  if ("all" in e) return and(...e.all.map((x) => evaluate(x, f)));
-  if ("any" in e) return or(...e.any.map((x) => evaluate(x, f)));
-  if ("not" in e) return not(evaluate(e.not, f));
+export function evaluate(e: Expr, f: Facts, lean: Lean = "yes"): Truth {
+  if ("all" in e) return and(...e.all.map((x) => evaluate(x, f, lean)));
+  if ("any" in e) return or(...e.any.map((x) => evaluate(x, f, lean)));
+  if ("not" in e) return not(evaluate(e.not, f, lean === "yes" ? "no" : "yes"));
+  if ("command" in e) {
+    const cmds = f.commands ? f.commands() : [];
+    if (cmds === null) return null;
+    if (!cmds.length) return false;
+    // Leaning yes: any one command is enough, read generously.
+    // Leaning no: every command must match, word for word.
+    const each = cmds.map((c) => startsWithPattern(c, e.command, lean === "no"));
+    return lean === "yes" ? or(...each) : and(...each);
+  }
   if ("tool" in e) return (typeof e.tool === "string" ? [e.tool] : e.tool).includes(f.tool);
   if ("risk" in e) return (typeof e.risk === "string" ? [e.risk] : e.risk).includes(f.risk);
   if ("mode" in e) return f.mode === e.mode;
@@ -280,7 +374,7 @@ export function guard(rules: LogicRule[], f: Facts): { decision: "block" | "ask"
   let held: RuleHit | null = null;
   for (const [index, rule] of rules.entries()) {
     if (rule.then === "allow") continue;
-    const value = evaluate(rule.if, f);
+    const value = evaluate(rule.if, f, "yes");
     if (rule.then === "block" && value === true) return { decision: "block", hit: { rule, index, value } };
     if (value !== false && !held) held = { rule, index, value };
   }
@@ -291,7 +385,7 @@ export function guard(rules: LogicRule[], f: Facts): { decision: "block" | "ask"
 export function allows(rules: LogicRule[], f: Facts): RuleHit | null {
   for (const [index, rule] of rules.entries()) {
     if (rule.then !== "allow") continue;
-    if (evaluate(rule.if, f) === true) return { rule, index, value: true };
+    if (evaluate(rule.if, f, "no") === true) return { rule, index, value: true };
   }
   return null;
 }
@@ -319,6 +413,10 @@ export function describe(e: Expr): string {
   }
   if ("mode" in e) return e.mode === "background" ? "it is scheduled or automatic work" : "you asked for it in chat";
   if ("recipients" in e) return `everyone it goes to is ${RECIP[e.recipients]}`;
+  if ("command" in e) {
+    const words = patternWords(e.command).map((w) => (typeof w === "string" ? w : `(${w.join(" or ")})`)).join(" ");
+    return `it runs a command starting “${words}”`;
+  }
   if ("ownerSaid" in e) return `you said ${orList((typeof e.ownerSaid === "string" ? [e.ownerSaid] : e.ownerSaid).map((w) => quote(w)))}`;
   const t = e as ArgTest;
   const op = COMPARE.find((k) => k in t)!;

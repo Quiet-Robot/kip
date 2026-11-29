@@ -12,7 +12,12 @@ export { askKip, toolAllowed, type Job, type JobInput } from "./jobs.ts";
 export { builtinTools, indexFolder, addDocument, type Mailer } from "./tools/builtin.ts";
 export { defineTool, str, clip, type Tool, type Risk, type ToolContext } from "./tools/types.ts";
 export { loadIntegration, type IntegrationConfig } from "./integrations.ts";
-export { and, or, not, evaluate, guard, allows, describe as describeLogic, describeRule, validateRules, toNumber, RuleError, type Truth, type Expr, type LogicRule, type Facts } from "./logic.ts";
+export { and, or, not, evaluate, guard, allows, checkExamples, leanOf, describe as describeLogic, describeRule, validateRules, toNumber, RuleError, type Truth, type Expr, type Lean, type LogicRule, type RuleExample, type Facts } from "./logic.ts";
+export { splitShell, commandsOf, startsWithPattern, type CommandPattern, type Commands } from "./commands.ts";
+export {
+  ClaudeReviewer, HttpReviewer, reviewerFrom, reviewerSettings, settle, parseReview, reviewPrompt, ReviewerError, DEFAULT_REVIEWER, REVIEWER_SYSTEM,
+  type Reviewer, type Review, type ReviewRequest, type ReviewerSettings, type RiskLevel, type Authorization, type ReviewOutcome,
+} from "./reviewer.ts";
 export { Decider, DecideError, validateQuestion, DECIDE_LIMITS, type Question, type Answer } from "./decide.ts";
 export { calibrate, pCovered, type Calibration, type CalibrationPoint } from "./calibration.ts";
 export { DecisionShare, Scrubber, shareFromEnv, type DecisionRecord, type ShareConfig, type ShareOutcome } from "./sharing.ts";

@@ -5,6 +5,24 @@ All notable changes to Kip are listed here. Kip follows
 
 ## Unreleased
 
+- **Command rules.** A logic rule can now test the commands an action runs,
+  like `{"command": ["git", ["push", "pull"]]}`, to say which commands always
+  run, always ask, or are refused. A line with several commands is read the
+  careful way: one matching command is enough to hold or refuse it, and every
+  command must match to allow it. Commands Kip can't read for sure are "can't
+  tell". See [docs/RULES.md](docs/RULES.md#command-rules).
+- **Rule examples.** A rule can list actions it must match and must not
+  match. Kip checks them every time it starts and won't start if one comes out
+  wrong.
+- **Kip's reviewer.** An optional second, cheaper AI (Claude Haiku by default)
+  looks at actions Kip Check's model wasn't sure about before you're asked. It
+  gives a risk level; code lets it approve only low-risk changes you clearly
+  asked for, with your words quoted, and refuse only high-risk actions.
+  Everything else still comes to you, with its note on the card. It never
+  handles money, private data, scheduled sends or new recipients. Off by
+  default (`policy.reviewer`). The model is pluggable: point it at your own
+  reviewer server or load one from a plugin.
+
 - **Your own logic rules.** `policy.logic` in `kip.config.json` holds if-then
   rules that Kip Check works out in code, before any AI is asked. Tests on the
   action (which tool, its risk, its arguments, who it goes to, what you said)

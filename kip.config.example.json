@@ -19,14 +19,24 @@
       {
         "if": { "all": [{ "tool": "invoices__make_invoice" }, { "not": { "arg": "items.*.unit_price", "atMost": 2000 } }] },
         "then": "block",
-        "why": "Invoice lines over $2,000 are made in the office."
+        "why": "Invoice lines over $2,000 are made in the office.",
+        "examples": {
+          "match": [{ "tool": "invoices__make_invoice", "risk": "money", "args": { "items": [{ "unit_price": 2500 }] } }],
+          "notMatch": [{ "tool": "invoices__make_invoice", "risk": "money", "args": { "items": [{ "unit_price": 400 }] } }]
+        }
       },
       {
         "if": { "all": [{ "risk": "outside" }, { "ownerSaid": ["draft", "don't send"] }] },
         "then": "ask",
         "why": "You said draft."
+      },
+      {
+        "if": { "command": ["rm", ["-r", "-rf", "-fr"]] },
+        "then": "block",
+        "why": "Kip doesn't delete folders. Move them to the archive folder instead."
       }
-    ]
+    ],
+    "reviewer": { "on": false, "mayApprove": ["change"], "mayDeny": true }
   },
   "webhooks": {
     "ask": "replace-with-a-long-random-token"

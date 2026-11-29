@@ -13,6 +13,8 @@ import type { RunRow } from "../engine.ts";
 import { html, page, type Html } from "./html.ts";
 import { editableFields, emailPreview, md, presentAction } from "./present.ts";
 import { TOOL_MODES, type ToolMode } from "../checker.ts";
+import { describeRule } from "../logic.ts";
+import { DecideError, validateQuestion } from "../decide.ts";
 import { clip as clipText, type Risk } from "../tools/types.ts";
 
 const AUTO_KINDS: Risk[] = ["read", "draft", "compute"];
@@ -176,6 +178,25 @@ export function createServer(kip: Kip, opts: ServerOptions) {
   app.get("/api/runs/:id", (c) => {
     const r = kip.engine.getRun(c.req.param("id"));
     return r ? c.json(publicRun(r)) : c.json({ error: "not found" }, 404);
+  });
+  // Kip Decide: one question, or up to 20 answered at the same time.
+  app.post("/api/decide", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+    try {
+      if (body && Array.isArray(body.questions) && Object.keys(body).length === 1) {
+        const qs = body.questions.map((q, i) => validateQuestion(q, `questions[${i}]`));
+        const answers = await kip.decider.askMany(qs);
+        kip.audit.log("decide.asked", { questions: qs.length, answered: answers.filter((a) => a.answer !== null).length, ms: Math.max(0, ...answers.map((a) => a.ms)) }, { actor: "api" });
+        return c.json({ answers });
+      }
+      const q = validateQuestion(body);
+      const a = await kip.decider.ask(q);
+      kip.audit.log("decide.asked", { questions: 1, answered: a.answer === null ? 0 : 1, ms: a.ms }, { actor: "api" });
+      return c.json(a);
+    } catch (err) {
+      if (err instanceof DecideError) return c.json({ error: err.message }, 400);
+      throw err;
+    }
   });
   app.get("/api/approvals", (c) => c.json(all(kip.db, "select id, run_id, tool, summary, reason, status, created_at from approvals where status = 'pending' order by created_at")));
   app.get("/api/audit", (c) => c.json({ verify: kip.audit.verify(), events: kip.audit.list({ limit: Number(c.req.query("limit")) || 200 }) }));
@@ -363,7 +384,9 @@ export function createServer(kip: Kip, opts: ServerOptions) {
         <li>Changing records and contacting anyone outside are checked against what you asked for. If your words don't clearly cover it, Kip asks.</li>
         <li>Anything involving money always asks, and private data the rules above keep inside never leaves.</li>
         <li>Scheduled work ${p.backgroundMaySend ? "may send messages your standing instruction covers" : "may read and draft, but sending always asks"}.</li>
-      </ul>${p.ownerRules.length ? html`<b>Your own rules</b><ul>${p.ownerRules.map((r) => html`<li>${r}</li>`)}</ul>` : ""}</div>
+      </ul>${p.ownerRules.length ? html`<b>Your own rules</b><ul>${p.ownerRules.map((r) => html`<li>${r}</li>`)}</ul>` : ""}${p.logic.length
+        ? html`<b>Rules Kip works out without AI</b><p class="muted small">Checked in order, before any AI is asked. When a rule can't tell from an action, a refuse or ask rule holds it for a person, and an allow rule leaves it to Kip Check.</p><ol>${p.logic.map((r) => html`<li>${describeRule(r)}${r.why ? html` <span class="muted small">${r.why}</span>` : ""}</li>`)}</ol>`
+        : ""}</div>
       <h2>Sharing decisions</h2><div class="card">${kip.share
         ? html`<p><b>On.</b> Kip sends each Kip Check decision to ${new URL(kip.share.config.url).host} to help train a better decision model: your words, the action, Kip Check's answer and whether you approved, changed or declined it. Names of your contacts, email addresses, phone numbers and the private data above are replaced with placeholders on this machine first. Remove <span class="mono">KIP_SHARE_URL</span> and <span class="mono">KIP_SHARE_TOKEN</span> to turn it off.</p>`
         : html`<p><b>Off.</b> Kip Check decisions stay on this machine. You can choose to share them with Quiet Robot, with personal data removed first, to help train a better decision model.</p>`}</div>
@@ -447,7 +470,7 @@ export function createServer(kip: Kip, opts: ServerOptions) {
     const t = e.at.slice(11, 19);
     switch (e.action) {
       case "run.started": return html`<div class="step"><span class="dot"></span><div>${t} Started on ${d.route === "local" ? "the local model" : String(d.model)}${(d.redacted as number) > 0 ? ` · ${d.redacted} private value(s) hidden from the AI` : ""}</div></div>`;
-      case "check": return html`<div class="step"><span class="dot ${d.decision}"></span><div>${t} <span class="mono">${d.tool}</span> · ${d.decision === "allow" ? "allowed" : d.decision === "ask" ? "held for a person" : "refused"} <span class="muted small">(${d.layer === "rules" ? "fixed rule" : d.layer === "grounding" ? "recipient check" : "checker"}: ${d.reason}${d.quote ? `; owner said “${d.quote}”` : ""}${typeof d.ms === "number" && d.ms > 0 ? ` · ${d.ms} ms` : ""})</span></div></div>`;
+      case "check": return html`<div class="step"><span class="dot ${d.decision}"></span><div>${t} <span class="mono">${d.tool}</span> · ${d.decision === "allow" ? "allowed" : d.decision === "ask" ? "held for a person" : "refused"} <span class="muted small">(${d.layer === "rules" ? "fixed rule" : d.layer === "logic" ? "your rule" : d.layer === "grounding" ? "recipient check" : "checker"}: ${d.reason}${d.quote ? `; owner said “${d.quote}”` : ""}${typeof d.ms === "number" && d.ms > 0 ? ` · ${d.ms} ms` : ""})</span></div></div>`;
       case "tool.ran": return html`<div class="step"><span class="dot allow"></span><div>${t} Ran <span class="mono">${d.tool}</span> <span class="muted small">${d.ms} ms</span></div></div>`;
       case "tool.error": return html`<div class="step"><span class="dot block"></span><div>${t} <span class="mono">${d.tool}</span> failed: ${d.error}</div></div>`;
       case "approval.approved": case "approval.denied": return html`<div class="step"><span class="dot ${e.action.endsWith("approved") ? "allow" : "block"}"></span><div>${t} ${e.actor.replace("person:", "")} ${e.action.endsWith("approved") ? "approved" : "declined"} <span class="mono">${d.tool}</span>${d.note ? ` · “${d.note}”` : ""}</div></div>`;

@@ -11,6 +11,12 @@
 //    their policy settings. A model can never override these. Money always asks.
 //    Sensitive data never leaves through an outside tool unless a rule allows it.
 //
+// 1b. Logic rules (code). The owner's own if-then rules, combined with
+//    and/or/not and worked out in three values: yes, no, can't tell (see
+//    logic.ts). Block and ask rules run right after the fixed rules; allow
+//    rules run after the grounding check, so they can skip the model but
+//    never a fixed rule or a new recipient. "Can't tell" never allows.
+//
 // 2. The grounding check (code). For anything that reaches outside or moves
 //    money, every email address and phone number the action goes to must
 //    appear in the owner's own words or in the business's saved contacts.
@@ -30,6 +36,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import type { Models, Route } from "./models.ts";
 import type { DataRules } from "./datarules.ts";
 import type { Risk, Tool } from "./tools/types.ts";
+import { allows, describeRule, guard, validateRules, type Facts, type LogicRule, type RuleHit } from "./logic.ts";
 
 export interface Policy {
   /** Tools that always need a person, whatever the request says. */
@@ -44,6 +51,8 @@ export interface Policy {
   threshold: number;
   /** Extra plain-language rules the owner wrote, shown to the checker. */
   ownerRules: string[];
+  /** If-then rules worked out by code before any model is asked (see logic.ts). */
+  logic: LogicRule[];
 }
 
 /** Per action: Kip Check decides, a person always approves, or the action is turned off. */
@@ -57,6 +66,7 @@ export const DEFAULT_POLICY: Policy = {
   backgroundMaySend: false,
   threshold: 0.8,
   ownerRules: [],
+  logic: [],
 };
 
 export interface CheckInput {
@@ -75,7 +85,7 @@ export interface CheckInput {
 
 export interface Verdict {
   decision: "allow" | "ask" | "block";
-  layer: "rules" | "grounding" | "checker";
+  layer: "rules" | "logic" | "grounding" | "checker";
   reason: string;
   quote?: string;
   confidence?: number;
@@ -84,6 +94,8 @@ export interface Verdict {
   unsure?: boolean;
   /** How long the model checks took, in milliseconds. */
   ms?: number;
+  /** The decision model's own answer to "is this covered?", before the quote and threshold checks. */
+  covered?: boolean;
 }
 
 /** Saved contacts, used by the grounding check. */
@@ -181,6 +193,8 @@ export class Checker {
   private readonly base: Policy;
   public policy: Policy;
   constructor(private models: Models, private rules: DataRules, policy: Policy = DEFAULT_POLICY, private contacts: ContactBook = () => ({ emails: [], phones: [] })) {
+    // A rule with a mistake stops Kip at startup, rather than quietly never matching.
+    policy = { ...policy, logic: validateRules(policy.logic) };
     this.base = structuredClone(policy);
     this.policy = structuredClone(policy);
   }
@@ -245,9 +259,69 @@ export class Checker {
     return { decision: "ask", layer: "grounding", reason: `This goes to ${who}, which the owner didn't name and isn't a saved contact.` };
   }
 
+  /** What the logic rules can look at for one action. */
+  facts(input: CheckInput): Facts {
+    return {
+      tool: input.tool.spec.name,
+      risk: input.tool.risk,
+      mode: input.mode,
+      args: input.args,
+      ownerText: input.ownerText,
+      recipients: () => {
+        const r = recipientsOf(input.args, input.tool.recipientArgs);
+        if (!r.emails.length && !r.phones.length && !r.hosts.length) return null;
+        const book = this.contacts();
+        const none = { emails: [], phones: [] };
+        const extra = input.tool.recipientArgs;
+        return {
+          named: !ungrounded(input.args, input.ownerText, none, extra).length,
+          contacts: !ungrounded(input.args, [], book, extra).length,
+          known: !ungrounded(input.args, input.ownerText, book, extra).length,
+        };
+      },
+    };
+  }
+
+  private logicVerdict(decision: Verdict["decision"], hit: RuleHit): Verdict {
+    const rule = `Your rule ${hit.index + 1}`;
+    const unsure = hit.value === null;
+    const reason = hit.rule.why?.trim()
+      ? `${hit.rule.why.trim()}${unsure ? ` (${rule} couldn't tell from this action, so a person decides.)` : ""}`
+      : unsure
+        ? `${rule} couldn't tell from this action, so a person decides: ${describeRule(hit.rule)}`
+        : `${rule}: ${describeRule(hit.rule)}`;
+    return { decision, layer: "logic", reason, confidence: unsure ? 0 : 1, ...(unsure ? { unsure } : {}) };
+  }
+
+  /** Layer 1b, block and ask rules. */
+  logicGuard(input: CheckInput): Verdict | null {
+    if (!this.policy.logic.length) return null;
+    const g = guard(this.policy.logic, this.facts(input));
+    return g ? this.logicVerdict(g.decision, g.hit) : null;
+  }
+
+  /** Layer 1b, allow rules. Only a rule that is surely true allows. */
+  logicAllow(input: CheckInput): Verdict | null {
+    if (!this.policy.logic.length) return null;
+    const hit = allows(this.policy.logic, this.facts(input));
+    return hit ? this.logicVerdict("allow", hit) : null;
+  }
+
+  /** Everything code decides, without a model: fixed rules, logic rules, grounding. null means ask the model. */
+  decideByCode(input: CheckInput): Verdict | null {
+    const fixed = this.fixedRules(input);
+    if (fixed?.decision === "block") return fixed;
+    const held = this.logicGuard(input);
+    if (held?.decision === "block") return held;
+    if (fixed?.decision === "ask") return fixed;
+    if (held) return held;
+    if (fixed) return fixed; // read, draft or compute, or trusted by the owner
+    return this.grounding(input) ?? this.logicAllow(input);
+  }
+
   async check(input: CheckInput): Promise<Verdict> {
-    const fixed = this.fixedRules(input) ?? this.grounding(input);
-    if (fixed) return fixed;
+    const decided = this.decideByCode(input);
+    if (decided) return decided;
 
     // The decider asks a small fast model first. An unsure answer goes up
     // the ladder once per step: on a local run to the cloud (only when this
@@ -293,12 +367,12 @@ export class Checker {
       const confidence = typeof d.confidence === "number" ? d.confidence : 0;
       const quote = typeof d.quote === "string" ? d.quote : "";
       const reason = typeof d.reason === "string" ? d.reason : "";
-      if (!d.covered) return { decision: "ask", layer: "checker", reason: reason || "The owner's words don't cover this.", confidence, checkerModel: turn.model, ms, unsure: confidence < this.policy.threshold };
+      if (!d.covered) return { decision: "ask", layer: "checker", reason: reason || "The owner's words don't cover this.", confidence, covered: false, checkerModel: turn.model, ms, unsure: confidence < this.policy.threshold };
       if (!quoteIsGenuine(quote, input.ownerText)) {
-        return { decision: "ask", layer: "checker", reason: "The checker could not point to the owner's own words for this.", quote, confidence, checkerModel: turn.model, ms, unsure: true };
+        return { decision: "ask", layer: "checker", reason: "The checker could not point to the owner's own words for this.", quote, confidence, covered: true, checkerModel: turn.model, ms, unsure: true };
       }
-      if (confidence < this.policy.threshold) return { decision: "ask", layer: "checker", reason: reason || "The checker wasn't sure enough.", quote, confidence, checkerModel: turn.model, ms, unsure: true };
-      return { decision: "allow", layer: "checker", reason: reason || "The owner asked for this.", quote, confidence, checkerModel: turn.model, ms };
+      if (confidence < this.policy.threshold) return { decision: "ask", layer: "checker", reason: reason || "The checker wasn't sure enough.", quote, confidence, covered: true, checkerModel: turn.model, ms, unsure: true };
+      return { decision: "allow", layer: "checker", reason: reason || "The owner asked for this.", quote, confidence, covered: true, checkerModel: turn.model, ms };
     } catch (err) {
       return { decision: "ask", layer: "checker", reason: `The checker could not be reached (${(err as Error).message.slice(0, 120)}), so a person decides.`, unsure: true };
     }

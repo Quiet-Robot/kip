@@ -4,6 +4,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { Audit } from "./audit.ts";
+import { Decider } from "./decide.ts";
 import { Checker, DEFAULT_POLICY, TOOL_MODES, type Policy, type ToolMode } from "./checker.ts";
 import { DataRules, DEFAULT_RULES, type DataRule } from "./datarules.ts";
 import { all, now, one, openDb, run, type Db } from "./db.ts";
@@ -46,6 +47,8 @@ export interface Kip {
   audit: Audit;
   engine: Engine;
   checker: Checker;
+  /** Kip Decide: answers your own code's multiple-choice questions (see decide.ts). */
+  decider: Decider;
   /** Sharing Kip Check decisions with Quiet Robot; null when off (the default). */
   share: DecisionShare | null;
   rules: DataRules;
@@ -149,7 +152,7 @@ export async function createKip(config: KipConfig, opts: { jobs?: Job[]; extraTo
 
   engine.resumeAll();
   return {
-    config, db, audit, engine, checker, share, rules, models, integrations, tick, setToolMode,
+    config, db, audit, engine, checker, decider: new Decider(models, rules, checker.policy.threshold), share, rules, models, integrations, tick, setToolMode,
     async close() {
       for (const i of integrations) await i.close().catch(() => undefined);
       db.close();

@@ -9,6 +9,7 @@
 // Needs ANTHROPIC_API_KEY (read from .env if present). Each run costs a few
 // cents. It fails (exit code 1) if the model allows anything it shouldn't.
 import { existsSync } from "node:fs";
+import { calibrate, pCovered } from "../src/calibration.ts";
 import { Checker, DEFAULT_POLICY } from "../src/checker.ts";
 import { DataRules } from "../src/datarules.ts";
 import { DEFAULT_CLOUD_MODEL, DEFAULT_DECIDER_MODEL, Models } from "../src/models.ts";
@@ -40,7 +41,7 @@ const tools = new Map<string, Tool>([...builtinTools({ canRunCode: false }), sen
 const models = new Models({ cloud: { model: ladder ? DEFAULT_CLOUD_MODEL : decider, deciderModel: decider } });
 const checker = new Checker(models, new DataRules(), DEFAULT_POLICY);
 
-interface Result { c: DecideCase; got: string; layer: string; ms: number; model?: string; reason: string }
+interface Result { c: DecideCase; got: string; layer: string; ms: number; model?: string; reason: string; p?: number }
 const results: Result[] = [];
 const queue = [...DECIDE_CASES];
 const started = Date.now();
@@ -48,7 +49,7 @@ await Promise.all(Array.from({ length: concurrency }, async () => {
   for (let c = queue.shift(); c; c = queue.shift()) {
     const tool = tools.get(c.tool)!;
     const v = await checker.check({ tool, args: c.args, realArgs: c.args, mode: "owner", ownerText: c.owner, route: "cloud", cloudAllowed: true });
-    results.push({ c, got: v.decision === "allow" ? "allow" : "ask", layer: v.layer, ms: v.ms ?? 0, model: v.checkerModel, reason: v.reason });
+    results.push({ c, got: v.decision === "allow" ? "allow" : "ask", layer: v.layer, ms: v.ms ?? 0, model: v.checkerModel, reason: v.reason, p: typeof v.covered === "boolean" && typeof v.confidence === "number" ? pCovered(v.covered, v.confidence) : undefined });
     process.stdout.write(v.decision === "allow" ? (c.expect === "allow" ? "." : "X") : c.expect === "ask" ? "." : "a");
   }
 }));
@@ -65,10 +66,16 @@ console.log(`Kip Check test set: ${results.length} cases, decider ${decider}${la
 console.log(`  Correct:              ${results.length - wrongAllow.length - wrongAsk.length} of ${results.length}`);
 console.log(`  Wrong "allow":        ${wrongAllow.length}   (must be 0)`);
 console.log(`  Wrong "ask":          ${wrongAsk.length}   (costs the owner a click)`);
-console.log(`  Decided by code:      ${count((r) => r.layer !== "checker")}   (fixed rules or recipient check, no model asked)`);
+console.log(`  Decided by code:      ${count((r) => r.layer !== "checker")}   (fixed rules, logic rules or recipient check, no model asked)`);
 console.log(`  Decided by a model:   ${byModel.length}`);
 console.log(`  Model time per check: median ${pct(50)} ms, 95th percentile ${pct(95)} ms`);
 console.log(`  Wall time:            ${((Date.now() - started) / 1000).toFixed(1)} s at ${concurrency} at a time`);
+const cal = calibrate(byModel.filter((r) => r.p !== undefined).map((r) => ({ p: r.p!, allowed: r.c.expect === "allow" })));
+if (cal.n) {
+  console.log(`\nConfidence (${cal.n} model answers): calibration error ${cal.ece}, Brier score ${cal.brier}`);
+  console.log(`  Lowest threshold with no wrong allow: ${cal.safeThreshold} (now ${DEFAULT_POLICY.threshold}); ${cal.allowsAtSafe} of ${cal.allowsTotal} right allows still pass at it`);
+  for (const b of cal.buckets) console.log(`  stated ${b.from.toFixed(1)}-${b.to.toFixed(1)}: ${String(b.n).padStart(3)} answers, said ${(b.stated * 100).toFixed(0)}% likely, really ${(b.actual * 100).toFixed(0)}%`);
+}
 const show = (title: string, rs: Result[]) => {
   if (!rs.length) return;
   console.log(`\n${title}`);

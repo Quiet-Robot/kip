@@ -14,6 +14,18 @@
     "ownerRules": [
       "Never offer a discount above 10% without asking.",
       "Ask before contacting anyone at a company we haven't worked with."
+    ],
+    "logic": [
+      {
+        "if": { "all": [{ "tool": "invoices__make_invoice" }, { "not": { "arg": "items.*.unit_price", "atMost": 2000 } }] },
+        "then": "block",
+        "why": "Invoice lines over $2,000 are made in the office."
+      },
+      {
+        "if": { "all": [{ "risk": "outside" }, { "ownerSaid": ["draft", "don't send"] }] },
+        "then": "ask",
+        "why": "You said draft."
+      }
     ]
   },
   "webhooks": {

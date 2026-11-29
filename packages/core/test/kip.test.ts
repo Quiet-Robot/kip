@@ -800,6 +800,14 @@ test("record check: the right action on the wrong record asks a person", () => {
   const wiped = ask("save_contact", "change", ["fix Bill Turner's email, it's bill.turner@homemail.test"], { id: "c_501", name: "Bill Turner", email: "bill.turner@homemail.test", phone: "", notes: "" });
   assert.match(wiped!.reason, /clear phone and notes/);
 
+  const moved = ask("move_file", "change", ["Move the Hargrove estimate PDF into the Signed folder"], { from: "/estimates/Hargreave_estimate.pdf", to: "/estimates/Signed/Hargreave_estimate.pdf" });
+  assert.match(moved!.reason, /"Hargreave", but the owner wrote "hargrove"/, "names inside file paths count too");
+  const row = ask("sheets__update_row", "change", ["mark the Kowalczyk job paid in jobs.xlsx, row 22"], { file: "jobs.xlsx", row: 22, values: { Status: "Paid", Crew: "", Notes: "" } });
+  assert.match(row!.reason, /clear Crew and Notes/);
+  const folder = ask("delete_file", "change", ["delete the 2019 bank statements for Halloran Bakery"], { path: "/clients/Halloran-Bakery/bank-statements/" });
+  assert.match(folder!.reason, /deletes everything in/);
+  assert.equal(ask("delete_file", "change", ["delete the old-quotes folder, all of it"], { path: "/old-quotes/" }), null);
+
   // What the owner did name passes: plurals, first names only, asked-for clears.
   assert.equal(ask("calendar__create_event", "change", ["Move Tobias to Wednesday at 11"], { title: "Tobias", start: "Wednesday 11:00" }), null);
   assert.equal(ask("save_contact", "change", ["remove Bill's phone number, he changed it"], { id: "c_1", name: "Bill", phone: "" }), null);

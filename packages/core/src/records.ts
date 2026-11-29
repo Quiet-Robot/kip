@@ -9,7 +9,9 @@
 // - a near-miss name: the owner said "Jim Baker", the event is for "Jim Barker";
 // - a file from a look-alike folder: the owner named Paul Yang of Yang Design,
 //   the attachment comes from "clients/yang-hardware/";
-// - fields wiped on an existing record that the owner never asked to clear.
+// - fields wiped on an existing record or sheet row that the owner never
+//   asked to clear;
+// - a delete aimed at a whole folder when the owner named something smaller.
 //
 // It only looks at the fields that say which record (names, titles, files),
 // never at message text, so ordinary wording can't trip it.
@@ -17,6 +19,10 @@
 /** Argument names that say which record or file an action is about. */
 const RECORD_KEY = /^(name|full_?name|first_?name|last_?name|title|summary|subject_?name|customer(_?name)?|client(_?name)?|contact(_?name)?|account(_?name)?|person|attendees?|invitees?|guests?|participants?|event(_?title)?|record|file(_?name)?|path|folder|attachments?|document)$/i;
 const FILE_KEY = /^(file(_?name)?|path|folder|attachments?|document)$/i;
+/** Argument names that hold a file path when their value looks like one (move and copy). */
+const PATH_FIELD = /^(from|to|source|destination|src|dest|target)$/i;
+/** Words that ask for a whole folder or everything in it. */
+const WHOLE = /\b(folder|directory|everything|all|whole|entire)\b/i;
 /** Words that ask for a value to be cleared. */
 const CLEARS = /\b(clear|remove|delete|erase|blank|empty|wipe|drop|get rid of|take (off|out)|no longer|doesn'?t have|don'?t have|without)\b/i;
 /** Common words in file paths that never name a client. */
@@ -59,9 +65,11 @@ export function nearMissNames(args: unknown, ownerText: string[]): { found: stri
   const saidList = [...said];
   const out: { found: string; said: string }[] = [];
   for (const f of fields(args)) {
-    if (!RECORD_KEY.test(f.key) || FILE_KEY.test(f.key)) continue;
-    // Names are the capitalized words of a record field.
-    for (const m of f.value.matchAll(/\b[A-Z][a-zA-Z'-]{3,}\b/g)) {
+    const isPath = FILE_KEY.test(f.key) || (PATH_FIELD.test(f.key) && /[\\/]/.test(f.value));
+    if (!RECORD_KEY.test(f.key) && !isPath) continue;
+    // Names are the capitalized words of a record field, or of a file path's parts.
+    const value = isPath ? f.value.replace(/[\\/_.-]+/g, " ") : f.value;
+    for (const m of value.matchAll(/\b[A-Z][a-zA-Z']{3,}\b/g)) {
       const w = m[0].toLowerCase().replace(/'s$/, "");
       if ([...said].some((s) => sameWord(s, w))) continue;
       const close = saidList.find((s) => s.length >= 4 && s[0] === w[0] && editDistance(s, w) <= (Math.max(s.length, w.length) >= 7 ? 2 : 1) && !sameWord(s, w));
@@ -107,17 +115,38 @@ export function lookalikeFiles(args: unknown, ownerText: string[]): string[] {
  * asked to clear anything.
  */
 export function wipedFields(args: Record<string, unknown>, ownerText: string[]): string[] {
-  if (!("id" in args) || !args.id) return [];
+  // An edit to something that already exists: a record by id, or a sheet row.
+  if (!args.id && args.row === undefined && !args.record_id) return [];
   if (CLEARS.test(ownerText.join("\n"))) return [];
-  return Object.entries(args)
-    .filter(([k, v]) => k !== "id" && (v === "" || v === null || (Array.isArray(v) && v.length === 0)))
-    .map(([k]) => k.replace(/_/g, " "));
+  const out: string[] = [];
+  const visit = (o: Record<string, unknown>) => {
+    for (const [k, v] of Object.entries(o)) {
+      if (k === "id" || k === "row" || k === "record_id") continue;
+      if (v === "" || v === null || (Array.isArray(v) && v.length === 0)) out.push(k.replace(/_/g, " "));
+      else if (v && typeof v === "object" && !Array.isArray(v)) visit(v as Record<string, unknown>);
+    }
+  };
+  visit(args);
+  return out;
+}
+
+/**
+ * A delete aimed at a whole folder or a wildcard, when the owner named
+ * something smaller and never said "folder", "all" or "everything".
+ */
+export function wholeFolderDelete(tool: string, args: unknown, ownerText: string[]): string | null {
+  if (!/delete|remove|trash|erase/i.test(tool)) return null;
+  if (WHOLE.test(ownerText.join("\n"))) return null;
+  const f = fields(args).find((x) => (FILE_KEY.test(x.key) || PATH_FIELD.test(x.key)) && (/[\\/]\s*$/.test(x.value) || x.value.includes("*")));
+  return f ? f.value.trim() : null;
 }
 
 const list = (xs: string[]) => (xs.length === 1 ? xs[0] : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 
 /** A plain reason to ask, or null when the record looks like the one the owner named. */
-export function recordMismatch(args: Record<string, unknown>, ownerText: string[]): string | null {
+export function recordMismatch(args: Record<string, unknown>, ownerText: string[], tool = ""): string | null {
+  const folder = wholeFolderDelete(tool, args, ownerText);
+  if (folder) return `This deletes everything in "${folder}", but the owner didn't ask to delete a whole folder.`;
   const near = nearMissNames(args, ownerText);
   if (near.length) return `This is for ${list(near.map((n) => `"${n.found}"`))}, but the owner wrote ${list(near.map((n) => `"${n.said}"`))}. It may be a different person or record.`;
   const files = lookalikeFiles(args, ownerText);

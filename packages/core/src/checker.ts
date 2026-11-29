@@ -314,7 +314,7 @@ export class Checker {
     if (!missing.length) {
       // The record check: the right action on the wrong record (see records.ts).
       if (!sends && input.tool.risk !== "change") return null;
-      const mismatch = recordMismatch(input.args, input.ownerText);
+      const mismatch = recordMismatch(input.args, input.ownerText, input.tool.spec.name);
       return mismatch ? { decision: "ask", layer: "grounding", reason: mismatch } : null;
     }
     const who = missing.length === 1 ? missing[0] : `${missing.slice(0, -1).join(", ")} and ${missing[missing.length - 1]}`;

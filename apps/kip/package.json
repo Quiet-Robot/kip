@@ -1,0 +1,11 @@
+{
+  "name": "@quietrobot/kip",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "The Kip server: core helper, web app, schedules and webhooks, plus any add-on jobs listed in the config.",
+  "license": "Apache-2.0",
+  "bin": { "kip": "./src/main.ts" },
+  "dependencies": {
+    "@quietrobot/kip-core": "0.1.0"
+  }
+}

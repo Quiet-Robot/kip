@@ -1,0 +1,330 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Quiet Robot LLC
+// The owner's web app and Kip's HTTP API.
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { Hono, type Context } from "hono";
+import { getCookie, setCookie, deleteCookie } from "hono/cookie";
+import { secureHeaders } from "hono/secure-headers";
+import { bodyLimit } from "hono/body-limit";
+import { getConnInfo } from "@hono/node-server/conninfo";
+import type { Kip } from "../app.ts";
+import { all, one, run as exec, now } from "../db.ts";
+import type { RunRow } from "../engine.ts";
+import { html, page, type Html } from "./html.ts";
+
+export interface ServerOptions {
+  /** Shared office password for the web app. Required. */
+  password: string;
+  /** Signs session cookies. Defaults to a value derived from the password. */
+  secret?: string;
+  /** Bearer token for the JSON API. Optional. */
+  apiToken?: string;
+}
+
+const STATUS_WORDS: Record<string, string> = {
+  running: "working", waiting_approval: "needs your OK", done: "done", failed: "didn't finish", stopped: "stopped",
+};
+
+function sign(secret: string, value: string) {
+  return createHmac("sha256", secret).update(value).digest("base64url");
+}
+const safeEq = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+
+export function createServer(kip: Kip, opts: ServerOptions) {
+  const app = new Hono();
+  const secret = opts.secret ?? createHmac("sha256", "kip-session").update(opts.password).digest("hex");
+  const business = kip.config.business.name;
+
+  // No outside scripts, no framing, no sniffing. Pages use inline CSS only.
+  app.use("*", secureHeaders({
+    contentSecurityPolicy: { defaultSrc: ["'self'"], styleSrc: ["'self'", "'unsafe-inline'"], imgSrc: ["'self'", "data:"], scriptSrc: ["'none'"], frameAncestors: ["'none'"], formAction: ["'self'"] },
+    referrerPolicy: "same-origin",
+  }));
+  app.use("*", bodyLimit({ maxSize: 2 * 1024 * 1024, onError: (c) => c.text("That's too large.", 413) }));
+
+  // Slow down password guessing: after 5 wrong tries from one address, wait.
+  const failures = new Map<string, { count: number; until: number }>();
+  const addressOf = (c: Context) => { try { return getConnInfo(c).remote.address ?? "local"; } catch { return "local"; } };
+
+  const who = (c: Context): string | null => {
+    const v = getCookie(c, "kip_session");
+    if (!v) return null;
+    const [name64, exp, sig] = v.split(".");
+    if (!name64 || !exp || !sig || Number(exp) < Date.now()) return null;
+    if (!safeEq(sign(secret, `${name64}.${exp}`), sig)) return null;
+    return Buffer.from(name64, "base64url").toString("utf8");
+  };
+  const waiting = () => one<{ n: number }>(kip.db, "select count(*) as n from approvals where status = 'pending'")!.n;
+  const render = (c: Context, title: string, active: string, body: Html, refresh?: number, status: 200 | 409 = 200) =>
+    c.html(page({ title, active, user: who(c) ?? undefined, waiting: waiting(), refresh, business }, body), status);
+
+  // ----- webhooks (outside systems start background work; no session) -----
+  app.post("/hooks/:job/:token", async (c) => {
+    const jobId = c.req.param("job");
+    const expected = kip.config.webhooks?.[jobId];
+    if (!expected || expected.length < 24 || expected.startsWith("replace-") || !safeEq(expected, c.req.param("token"))) return c.json({ error: "not found" }, 404);
+    const type = c.req.header("content-type") ?? "";
+    const payload = type.includes("json") ? JSON.stringify(await c.req.json(), null, 2) : Object.entries(await c.req.parseBody()).map(([k, v]) => `${k}: ${v}`).join("\n");
+    const r = await kip.engine.start({ jobId, input: {}, mode: "background", untrusted: payload.slice(0, 20000), actor: "webhook" });
+    return c.json({ run: r.id, status: r.status });
+  });
+
+  // ----- JSON API (bearer token) -----
+  app.use("/api/*", async (c, next) => {
+    const auth = c.req.header("authorization") ?? "";
+    if (!opts.apiToken || !safeEq(auth, `Bearer ${opts.apiToken}`)) return c.json({ error: "unauthorized" }, 401);
+    await next();
+  });
+  app.get("/api/jobs", (c) => c.json(kip.engine.jobs.map((j) => ({ id: j.id, name: j.name, description: j.description, inputs: j.inputs }))));
+  app.post("/api/jobs/:id/runs", async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as { input?: Record<string, string>; wait?: boolean };
+    const r = await kip.engine.start({ jobId: c.req.param("id"), input: body.input ?? {}, actor: "api", wait: !!body.wait });
+    return c.json(publicRun(r));
+  });
+  app.get("/api/runs/:id", (c) => {
+    const r = kip.engine.getRun(c.req.param("id"));
+    return r ? c.json(publicRun(r)) : c.json({ error: "not found" }, 404);
+  });
+  app.get("/api/approvals", (c) => c.json(all(kip.db, "select id, run_id, tool, summary, reason, status, created_at from approvals where status = 'pending' order by created_at")));
+  app.get("/api/audit", (c) => c.json({ verify: kip.audit.verify(), events: kip.audit.list({ limit: Number(c.req.query("limit")) || 200 }) }));
+
+  // ----- sign in -----
+  app.get("/login", (c) => c.html(page({ title: "Sign in", business }, html`
+    <h1>Sign in to Kip</h1><p class="lead">Your office's AI helper.</p>
+    <form method="post" class="card" style="max-width:420px">
+      <label>Your name</label><input name="name" required autocomplete="name">
+      <label>Office password</label><input name="password" type="password" required autocomplete="current-password">
+      <p><button class="btn">Sign in</button></p></form>`)));
+  app.post("/login", async (c) => {
+    const addr = addressOf(c);
+    const f = failures.get(addr);
+    if (f && f.until > Date.now()) {
+      const mins = Math.ceil((f.until - Date.now()) / 60_000);
+      return c.html(page({ title: "Sign in", business }, html`<h1>Sign in to Kip</h1><p class="lead">Too many wrong passwords. Try again in ${mins} minute${mins > 1 ? "s" : ""}.</p>`), 429);
+    }
+    const b = await c.req.parseBody();
+    const name = String(b.name ?? "").trim().slice(0, 60);
+    if (!name || !safeEq(String(b.password ?? ""), opts.password)) {
+      const count = (f?.count ?? 0) + 1;
+      failures.set(addr, { count, until: count >= 5 ? Date.now() + Math.min(2 ** (count - 5), 60) * 60_000 : 0 });
+      kip.audit.log("person.sign_in_failed", { address: addr }, { actor: "system" });
+      return c.html(page({ title: "Sign in", business }, html`<h1>Sign in to Kip</h1><p class="lead">That password didn't match.</p><p><a href="/login">Try again</a></p>`), 401);
+    }
+    failures.delete(addr);
+    const exp = String(Date.now() + 12 * 3600_000);
+    const n64 = Buffer.from(name).toString("base64url");
+    setCookie(c, "kip_session", `${n64}.${exp}.${sign(secret, `${n64}.${exp}`)}`, { httpOnly: true, sameSite: "Lax", path: "/", secure: c.req.url.startsWith("https") });
+    kip.audit.log("person.signed_in", {}, { actor: `person:${name}` });
+    return c.redirect("/");
+  });
+  app.get("/logout", (c) => { deleteCookie(c, "kip_session", { path: "/" }); return c.redirect("/login"); });
+
+  app.use("*", async (c, next) => {
+    if (!who(c)) return c.redirect("/login");
+    // Simple CSRF guard for form posts: same-origin only.
+    if (c.req.method === "POST") {
+      const origin = c.req.header("origin");
+      if (origin && new URL(origin).host !== new URL(c.req.url).host) return c.text("Cross-site request refused", 403);
+    }
+    await next();
+  });
+
+  // ----- home -----
+  app.get("/", (c) => {
+    const pending = pendingApprovals();
+    const recent = all<RunRow>(kip.db, "select * from runs order by created_at desc limit 8");
+    return render(c, "Home", "/", html`
+      <h1>Hi ${who(c)}.</h1>
+      <p class="lead">${pending.length ? `${pending.length} thing${pending.length > 1 ? "s" : ""} waiting for your OK.` : "Nothing is waiting for you."}</p>
+      ${!kip.models.has("cloud") && !kip.models.has("local") ? html`<div class="card ask"><b>Kip has no AI model yet.</b> Add your Claude API key to the <span class="mono">.env</span> file as <span class="mono">ANTHROPIC_API_KEY</span>, then restart Kip. You can get a key at console.anthropic.com.</div>` : ""}
+      ${kip.config.demo ? html`<div class="card ask"><b>This is the demo.</b> Kip's answers here are scripted and nothing leaves this computer. Try "Ask Kip" with the suggested request, then approve or decline what it wants to send.</div>` : ""}
+      ${pending.map(approvalCard)}
+      <h2>What can Kip do for you?</h2>
+      <div class="grid">${kip.engine.jobs.map((j) => html`<a class="job" href="/jobs/${j.id}"><b>${j.name}</b><span>${j.description}</span></a>`)}</div>
+      <h2>Recent work</h2>${runTable(recent)}`, recent.some((r) => r.status === "running") ? 4 : undefined);
+  });
+
+  // ----- jobs -----
+  app.get("/jobs/:id", (c) => {
+    const j = kip.engine.job(c.req.param("id"));
+    if (!j) return c.notFound();
+    return render(c, j.name, "/", html`<h1>${j.name}</h1><p class="lead">${j.description}</p>
+      <form method="post" class="card">${j.inputs.map((i) => html`<label>${i.label}</label>${i.type === "textarea"
+        ? html`<textarea name="${i.name}" placeholder="${i.placeholder ?? ""}" ${i.required ? "required" : ""}></textarea>`
+        : html`<input name="${i.name}" type="${i.type === "email" ? "email" : "text"}" placeholder="${i.placeholder ?? ""}" ${i.required ? "required" : ""}>`}`)}
+        <p><button class="btn go">Start</button></p></form>`);
+  });
+  app.post("/jobs/:id", async (c) => {
+    const b = await c.req.parseBody();
+    const input = Object.fromEntries(Object.entries(b).map(([k, v]) => [k, String(v)]));
+    const r = await kip.engine.start({ jobId: c.req.param("id"), input, actor: `person:${who(c)}` });
+    return c.redirect(`/runs/${r.id}`);
+  });
+
+  // ----- runs -----
+  app.get("/runs", (c) => render(c, "Work", "/runs", html`<h1>Work</h1><p class="lead">Everything Kip has worked on.</p>${runTable(all<RunRow>(kip.db, "select * from runs order by created_at desc limit 100"))}`));
+  app.get("/runs/:id", (c) => {
+    const r = kip.engine.getRun(c.req.param("id"));
+    if (!r) return c.notFound();
+    const events = kip.audit.list({ runId: r.id, limit: 500 }).reverse();
+    const approvals = all<ApprovalRow>(kip.db, "select * from approvals where run_id = ? order by created_at", r.id);
+    const owner = JSON.parse(r.owner_text) as string[];
+    return render(c, r.title, "/runs", html`
+      <p class="small muted"><a href="/runs">Work</a> / ${kip.engine.job(r.job)?.name ?? r.job}</p>
+      <h1>${r.title}</h1>
+      <p class="lead"><span class="pill ${r.status}">${STATUS_WORDS[r.status]}</span> · ${[
+          r.mode === "background" ? "started automatically" : "asked by a person",
+          kip.config.demo ? "scripted demo answers" : r.input_tokens + r.output_tokens === 0 ? "" : r.route === "local" ? "answered on this machine" : "answered by Claude",
+          r.input_tokens + r.output_tokens ? `${r.input_tokens + r.output_tokens} tokens` : "",
+        ].filter(Boolean).join(" · ")}</p>
+      ${approvals.filter((a) => a.status === "pending").map(approvalCard)}
+      ${r.result ? html`<div class="card"><b>Kip's summary</b><div class="result">${r.result}</div></div>` : ""}
+      ${r.error ? html`<div class="card"><b>Why it stopped</b><p>${r.error}</p></div>` : ""}
+      ${r.status === "done" ? html`<form method="post" action="/runs/${r.id}/reply" class="card"><label>Reply to Kip</label><textarea name="text" placeholder="Looks good, send it." required></textarea><p><button class="btn">Send</button></p></form>` : ""}
+      ${r.status === "running" || r.status === "waiting_approval" ? html`<form method="post" action="/runs/${r.id}/stop" class="inline"><button class="btn light">Stop this</button></form>` : ""}
+      <h2>What was asked</h2>${owner.map((t) => html`<div class="card"><div class="result">${t}</div></div>`)}
+      <h2>What Kip did</h2>${events.length ? events.map(stepLine) : html`<p class="empty">Nothing yet.</p>`}`,
+      r.status === "running" ? 3 : undefined);
+  });
+  app.post("/runs/:id/reply", async (c) => {
+    const b = await c.req.parseBody();
+    try { await kip.engine.reply(c.req.param("id"), String(b.text ?? ""), who(c)!); } catch (e) { return c.text((e as Error).message, 400); }
+    return c.redirect(`/runs/${c.req.param("id")}`);
+  });
+  app.post("/runs/:id/stop", (c) => { kip.engine.stop(c.req.param("id"), who(c)!); return c.redirect(`/runs/${c.req.param("id")}`); });
+
+  // ----- approvals -----
+  app.get("/approvals", (c) => {
+    const pending = pendingApprovals();
+    const past = all<ApprovalRow>(kip.db, "select * from approvals where status != 'pending' order by coalesce(decided_at, created_at) desc limit 50");
+    return render(c, "Needs your OK", "/approvals", html`<h1>Needs your OK</h1><p class="lead">Kip pauses here before anything important. Nothing below has happened yet.</p>
+      ${pending.length ? pending.map(approvalCard) : html`<p class="empty">All clear.</p>`}
+      <h2>Decided</h2><table><tr><th>When</th><th>What</th><th>Decision</th><th>By</th></tr>
+      ${past.map((a) => html`<tr><td class="small">${(a.decided_at ?? a.created_at).slice(0, 16).replace("T", " ")}</td><td>${a.summary}</td><td>${a.status === "used" ? "approved" : a.status}</td><td>${a.decided_by ?? ""}</td></tr>`)}</table>`);
+  });
+  app.post("/approvals/:id", async (c) => {
+    const b = await c.req.parseBody();
+    const changes = Object.fromEntries(Object.entries(b).filter(([k, v]) => k.startsWith("edit_") && typeof v === "string").map(([k, v]) => [k.slice(5), v as string]));
+    const res = await kip.engine.decide(c.req.param("id"), b.decision === "approve", who(c)!, b.note ? String(b.note) : undefined, b.decision === "approve" ? changes : undefined);
+    const back = String(b.back ?? "/approvals");
+    return res.ok ? c.redirect(back.startsWith("/") && !back.startsWith("//") ? back : "/approvals")
+      : render(c, "Needs your OK", "/approvals", html`<h1>That didn't go through</h1><p class="lead">${res.message}</p><p><a class="btn light" href="/approvals">Back</a></p>`, undefined, 409);
+  });
+
+  // ----- outbox, contacts, notes -----
+  app.get("/outbox", (c) => {
+    const rows = all<{ id: string; kind: string; to_addr: string; subject: string; body: string; status: string; created_at: string; run_id: string }>(kip.db, "select * from outbox order by created_at desc limit 100");
+    return render(c, "Outbox", "/outbox", html`<h1>Outbox</h1><p class="lead">Drafts Kip wrote, and messages you approved.</p>
+      ${rows.length ? rows.map((o) => html`<div class="card"><div class="row"><b style="flex:1">${o.subject}</b><span class="pill">${o.status}</span></div>
+        <div class="small muted">To ${o.to_addr} · ${o.created_at.slice(0, 16).replace("T", " ")} · <a href="/runs/${o.run_id}">from this work</a></div><pre>${o.body}</pre>
+        ${o.status === "approved" ? html`<form method="post" action="/outbox/${o.id}/sent" class="inline"><button class="btn light">I sent it</button></form>` : ""}</div>`) : html`<p class="empty">Empty.</p>`}`);
+  });
+  app.post("/outbox/:id/sent", (c) => {
+    exec(kip.db, "update outbox set status='sent', sent_at=? where id=? and status='approved'", now(), c.req.param("id"));
+    kip.audit.log("outbox.sent_by_hand", { id: c.req.param("id") }, { actor: `person:${who(c)}` });
+    return c.redirect("/outbox");
+  });
+  app.get("/contacts", (c) => {
+    const rows = all<{ id: string; name: string; email: string; phone: string; company: string; status: string; notes: string; last_contact_at: string }>(kip.db, "select * from contacts order by name");
+    return render(c, "Contacts", "/contacts", html`<h1>Contacts</h1><p class="lead">People Kip knows about.</p>
+      <table><tr><th>Name</th><th>Company</th><th>Email / phone</th><th>Status</th><th>Last contact</th></tr>
+      ${rows.map((r) => html`<tr><td>${r.name}<div class="small muted">${r.notes.split("\n").pop()}</div></td><td>${r.company ?? ""}</td><td>${r.email ?? ""}<br>${r.phone ?? ""}</td><td>${r.status}</td><td class="small">${(r.last_contact_at ?? "").slice(0, 10)}</td></tr>`)}</table>`);
+  });
+  app.get("/notes", (c) => {
+    const rows = all<{ id: string; text: string; source_quote: string | null; source_run: string | null; created_at: string }>(kip.db, "select * from notes order by created_at desc");
+    return render(c, "Notes", "/notes", html`<h1>Notes</h1><p class="lead">What Kip remembers. It only learns from what people here tell it, never from emails or documents. Change or remove anything.</p>
+      <form method="post" action="/notes" class="card row"><input name="text" placeholder="e.g. We never quote weekend jobs below $400." required><button class="btn">Add</button></form>
+      ${rows.map((n) => html`<div class="card row"><div style="flex:1">${n.text}<div class="small muted">${n.source_quote ? html`From: “${n.source_quote}” · <a href="/runs/${n.source_run}">source</a>` : "Added by hand"} · ${n.created_at.slice(0, 10)}</div></div>
+        <form method="post" action="/notes/${n.id}/delete" class="inline"><button class="btn light">Forget</button></form></div>`)}`);
+  });
+  app.post("/notes", async (c) => {
+    const b = await c.req.parseBody();
+    const id = `nt_${Date.now().toString(36)}`;
+    exec(kip.db, "insert into notes (id, text, created_at) values (?,?,?)", id, String(b.text ?? "").slice(0, 500), now());
+    kip.audit.log("memory.added", { id, by_hand: true }, { actor: `person:${who(c)}` });
+    return c.redirect("/notes");
+  });
+  app.post("/notes/:id/delete", (c) => {
+    exec(kip.db, "delete from notes where id = ?", c.req.param("id"));
+    kip.audit.log("memory.forgotten", { id: c.req.param("id") }, { actor: `person:${who(c)}` });
+    return c.redirect("/notes");
+  });
+
+  // ----- rules and activity -----
+  app.get("/rules", (c) => {
+    const p = kip.checker.policy;
+    const word = { keep_local: "stays on this machine", redact: "hidden from cloud AI", block: "Kip refuses to work with it" } as const;
+    return render(c, "Rules", "/rules", html`<h1>Rules</h1><p class="lead">How Kip treats private data and which actions need a person. Quiet Robot sets these up with you.</p>
+      <h2>Private data</h2><table><tr><th>Kind of data</th><th>What happens</th><th>May leave the business?</th></tr>
+      ${kip.rules.rules.map((r) => html`<tr><td>${r.label}</td><td>${word[r.action]}</td><td>${r.mayLeave ? "yes" : "no"}</td></tr>`)}</table>
+      <h2>Actions</h2><div class="card"><ul>
+        <li>Looking things up, drafting, and calculations in a sandbox run on their own.</li>
+        <li>Changing records and contacting anyone outside are checked against what you asked for. If your words don't clearly cover it, Kip asks.</li>
+        <li>Anything involving money always asks.</li>
+        <li>Scheduled work ${p.backgroundMaySend ? "may send messages your standing instruction covers" : "may read and draft, but sending always asks"}.</li>
+        ${p.alwaysAsk.length ? html`<li>Always ask before: ${p.alwaysAsk.join(", ")}</li>` : ""}
+        ${p.blocked.length ? html`<li>Turned off: ${p.blocked.join(", ")}</li>` : ""}
+      </ul>${p.ownerRules.length ? html`<b>Your own rules</b><ul>${p.ownerRules.map((r) => html`<li>${r}</li>`)}</ul>` : ""}</div>
+      <h2>Tools Kip can use</h2><table><tr><th>Tool</th><th>From</th><th>Kind</th></tr>${kip.engine.tools.map((t) => html`<tr><td class="mono">${t.spec.name}</td><td>${t.source}</td><td>${t.risk}</td></tr>`)}</table>`);
+  });
+  app.get("/activity", (c) => {
+    const v = kip.audit.verify();
+    const before = Number(c.req.query("before")) || undefined;
+    const rows = kip.audit.list({ limit: 200, before });
+    return render(c, "Activity", "/activity", html`<h1>Activity</h1>
+      <p class="lead">Every step Kip and the people here took, in order. ${v.ok ? html`<span class="pill done">log intact · ${v.count} entries</span>` : html`<span class="pill failed">log altered at entry ${v.brokenAt}</span>`}
+      <a href="/activity.json" class="small">Download</a></p>
+      <table><tr><th>When</th><th>Who</th><th>What</th><th>Details</th></tr>
+      ${rows.map((e) => html`<tr><td class="small">${e.at.slice(5, 19).replace("T", " ")}</td><td class="small">${e.actor}</td><td>${e.action}${e.run_id ? html`<div class="small"><a href="/runs/${e.run_id}">work</a></div>` : ""}</td><td class="mono">${JSON.stringify(e.detail).slice(0, 220)}</td></tr>`)}</table>
+      ${rows.length === 200 ? html`<p><a href="/activity?before=${rows[rows.length - 1].seq}">Older</a></p>` : ""}`);
+  });
+  app.get("/activity.json", (c) => c.json({ verify: kip.audit.verify(), events: kip.audit.list({ limit: 100000 }) }));
+
+  function pendingApprovals() {
+    return all<ApprovalRow>(kip.db, "select * from approvals where status = 'pending' order by created_at");
+  }
+  function approvalCard(a: ApprovalRow) {
+    const r = kip.engine.getRun(a.run_id);
+    const args = JSON.parse(a.args) as Record<string, unknown>;
+    const editable = Object.entries(args).filter((e): e is [string, string] => typeof e[1] === "string" && !/(^|_)(id|token)$/.test(e[0]));
+    return html`<div class="card ask"><b>${a.summary}</b>
+      <div class="small muted">For: <a href="/runs/${a.run_id}">${r?.title ?? a.run_id}</a> · Why Kip is asking: ${a.reason}</div>
+      <table class="small">${Object.entries(args).filter(([k]) => k !== "body").map(([k, v]) => html`<tr><th style="width:120px">${k.replace(/_/g, " ")}</th><td>${typeof v === "string" ? v : JSON.stringify(v)}</td></tr>`)}</table>
+      ${typeof args.body === "string" ? html`<pre>${args.body}</pre>` : ""}
+      <form method="post" action="/approvals/${a.id}"><input type="hidden" name="back" value="/runs/${a.run_id}">
+        ${editable.length ? html`<details class="change"><summary>Change it</summary>
+          ${editable.map(([k, v]) => html`<label>${k.replace(/_/g, " ")}</label>${v.includes("\n") || v.length > 80 ? html`<textarea name="edit_${k}">${v}</textarea>` : html`<input name="edit_${k}" value="${v}">`}`)}
+          <p class="small muted">Your changes are used when you press Approve.</p></details>` : ""}
+        <div class="row"><input name="note" placeholder="Note for Kip (optional)"><button class="btn go" name="decision" value="approve">Approve</button>
+        <button class="btn light" name="decision" value="deny">Decline</button></div></form></div>`;
+  }
+  function runTable(rows: RunRow[]) {
+    if (!rows.length) return html`<p class="empty">Nothing yet. Pick a job above.</p>`;
+    return html`<table><tr><th>What</th><th>Status</th><th>Started</th></tr>${rows.map((r) => html`<tr><td><a href="/runs/${r.id}">${r.title}</a><div class="small muted">${kip.engine.job(r.job)?.name ?? r.job}${r.mode === "background" ? " · automatic" : ""}</div></td><td><span class="pill ${r.status}">${STATUS_WORDS[r.status]}</span></td><td class="small">${r.created_at.slice(0, 16).replace("T", " ")}</td></tr>`)}</table>`;
+  }
+  function stepLine(e: ReturnType<Kip["audit"]["list"]>[number]) {
+    const d = e.detail as Record<string, string | number | string[] | undefined>;
+    const t = e.at.slice(11, 19);
+    switch (e.action) {
+      case "run.started": return html`<div class="step"><span class="dot"></span><div>${t} Started on ${d.route === "local" ? "the local model" : String(d.model)}${(d.redacted as number) > 0 ? ` · ${d.redacted} private value(s) hidden from the AI` : ""}</div></div>`;
+      case "check": return html`<div class="step"><span class="dot ${d.decision}"></span><div>${t} <span class="mono">${d.tool}</span> · ${d.decision === "allow" ? "allowed" : d.decision === "ask" ? "held for a person" : "refused"} <span class="muted small">(${d.layer === "rules" ? "fixed rule" : "checker"}: ${d.reason}${d.quote ? `; owner said “${d.quote}”` : ""})</span></div></div>`;
+      case "tool.ran": return html`<div class="step"><span class="dot allow"></span><div>${t} Ran <span class="mono">${d.tool}</span> <span class="muted small">${d.ms} ms</span></div></div>`;
+      case "tool.error": return html`<div class="step"><span class="dot block"></span><div>${t} <span class="mono">${d.tool}</span> failed: ${d.error}</div></div>`;
+      case "approval.approved": case "approval.denied": return html`<div class="step"><span class="dot ${e.action.endsWith("approved") ? "allow" : "block"}"></span><div>${t} ${e.actor.replace("person:", "")} ${e.action.endsWith("approved") ? "approved" : "declined"} <span class="mono">${d.tool}</span>${d.note ? ` · “${d.note}”` : ""}</div></div>`;
+      case "approval.requested": return html`<div class="step"><span class="dot ask"></span><div>${t} Asked for your OK: ${d.summary}</div></div>`;
+      case "run.done": return html`<div class="step"><span class="dot allow"></span><div>${t} Finished</div></div>`;
+      case "run.refused": return html`<div class="step"><span class="dot block"></span><div>${t} Didn't start: ${d.reason}</div></div>`;
+      case "run.failed": return html`<div class="step"><span class="dot block"></span><div>${t} Stopped: ${d.error}</div></div>`;
+      case "model.turn": return html`<div class="step"><span class="dot"></span><div class="small muted">${t} Thought it over (${d.model}, ${d.in}+${d.out} tokens)</div></div>`;
+      case "data.withheld": return html`<div class="step"><span class="dot block"></span><div>${t} Kept ${d.kinds} away from the cloud AI</div></div>`;
+      default: return html`<div class="step"><span class="dot"></span><div class="small">${t} ${e.action} <span class="mono muted">${JSON.stringify(d).slice(0, 160)}</span></div></div>`;
+    }
+  }
+  return app;
+}
+
+interface ApprovalRow { id: string; run_id: string; tool: string; args: string; summary: string; reason: string; status: string; decided_by: string | null; decided_at: string | null; note: string | null; created_at: string }
+
+function publicRun(r: RunRow) {
+  return { id: r.id, job: r.job, title: r.title, status: r.status, route: r.route, mode: r.mode, result: r.result, error: r.error, tokens: { input: r.input_tokens, output: r.output_tokens }, created_at: r.created_at, updated_at: r.updated_at };
+}

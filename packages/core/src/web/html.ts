@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Quiet Robot LLC
+// Tiny HTML helpers. Server-rendered pages, no build step, no outside requests
+// (no web fonts or CDNs), so Kip works the same on an office box with no internet.
+
+export const esc = (v: unknown) =>
+  String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+export class Html {
+  constructor(public s: string) {}
+  toString() { return this.s; }
+}
+export function html(strings: TemplateStringsArray, ...vals: unknown[]): Html {
+  let out = "";
+  strings.forEach((str, i) => {
+    out += str;
+    if (i < vals.length) {
+      const v = vals[i];
+      if (v instanceof Html) out += v.s;
+      else if (Array.isArray(v)) out += v.map((x) => (x instanceof Html ? x.s : esc(x))).join("");
+      else if (v === false || v == null) out += "";
+      else out += esc(v);
+    }
+  });
+  return new Html(out);
+}
+export const raw = (s: string) => new Html(s);
+
+const CSS = `
+:root{--paper:#EFEDE7;--card:#fbfaf7;--ink:#141517;--muted:#5E636B;--line:#DEDCD5;--stone:#E2DFD8;--signal:#FF5B2E;--ok:#1f7a4d;--warn:#a15c00;--bad:#b3261e}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--paper:#141517;--card:#1c1e21;--ink:#EFEDE7;--muted:#9aa0a8;--line:#30333a;--stone:#26282c;--ok:#5fd49a;--warn:#f0b35a;--bad:#ff8a80}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+a{color:inherit}
+header.top{display:flex;align-items:center;gap:20px;padding:14px 20px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:-.02em;font-size:20px;text-decoration:none}
+.brand svg{width:28px;height:28px}
+nav{display:flex;gap:4px;flex-wrap:wrap}
+nav a{padding:6px 10px;border-radius:8px;text-decoration:none;color:var(--muted)}
+nav a.on,nav a:hover{background:var(--stone);color:var(--ink)}
+nav .count{background:var(--signal);color:#fff;border-radius:99px;padding:0 7px;font-size:12px;margin-left:4px}
+main{max-width:980px;margin:0 auto;padding:24px 16px 64px}
+h1{font-size:28px;letter-spacing:-.02em;margin:8px 0 4px}
+h2{font-size:18px;margin:28px 0 10px}
+p.lead{color:var(--muted);margin:0 0 20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin:10px 0}
+.card.ask{border-left:5px solid var(--signal)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
+.job{display:block;text-decoration:none;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+.job:hover{border-color:var(--ink)}
+.job b{display:block;margin-bottom:4px}
+.job span{color:var(--muted);font-size:14px}
+.muted{color:var(--muted)}
+.small{font-size:13px}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px}
+.pill{display:inline-block;padding:1px 9px;border-radius:99px;font-size:12px;border:1px solid var(--line);background:var(--stone)}
+.pill.running{color:var(--warn)} .pill.waiting_approval{background:var(--signal);color:#fff;border-color:var(--signal)}
+.pill.done{color:var(--ok)} .pill.failed,.pill.stopped{color:var(--bad)}
+.btn{display:inline-block;border:1px solid var(--ink);background:var(--ink);color:var(--paper);border-radius:10px;padding:8px 14px;font:inherit;cursor:pointer;text-decoration:none}
+.btn.light{background:transparent;color:var(--ink)}
+.btn.go{background:var(--signal);border-color:var(--signal);color:#fff}
+form.inline{display:inline}
+input,textarea,select{font:inherit;width:100%;padding:9px 11px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+textarea{min-height:110px}
+details.change{margin:10px 0}details.change summary{cursor:pointer;color:var(--signal)}details.change label{display:block;margin-top:8px;font-size:.9em}
+label{display:block;font-weight:600;margin:14px 0 6px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.row input{flex:1;min-width:160px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+td,th{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--muted);font-weight:600}
+pre{white-space:pre-wrap;word-break:break-word;background:var(--stone);padding:10px 12px;border-radius:10px;font-size:13px;margin:6px 0}
+.step{display:flex;gap:10px;padding:8px 0;border-bottom:1px dashed var(--line)}
+.step .dot{flex:none;width:10px;height:10px;border-radius:50%;margin-top:7px;background:var(--muted)}
+.step .dot.allow{background:var(--ok)} .step .dot.ask{background:var(--signal)} .step .dot.block{background:var(--bad)}
+.result{white-space:pre-wrap}
+.empty{color:var(--muted);padding:12px 0}
+`;
+
+const LOGO = raw(`<svg viewBox="0 0 32 32" aria-hidden="true"><line x1="16" y1="3" x2="16" y2="8" stroke="currentColor" stroke-width="2"/><circle cx="16" cy="3" r="2.4" fill="#FF5B2E"/><rect x="4" y="8" width="24" height="20" rx="7" fill="currentColor"/><path d="M10 18q2.5 2.5 5 0M17 18q2.5 2.5 5 0" stroke="var(--paper)" stroke-width="2" fill="none" stroke-linecap="round"/></svg>`);
+
+export function page(opts: { title: string; active?: string; user?: string; waiting?: number; refresh?: number; business: string }, body: Html) {
+  const nav = [
+    ["/", "Home"], ["/approvals", "Needs your OK"], ["/runs", "Work"], ["/outbox", "Outbox"],
+    ["/contacts", "Contacts"], ["/notes", "Notes"], ["/rules", "Rules"], ["/activity", "Activity"],
+  ];
+  return html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${opts.title} · Kip</title>${opts.refresh ? raw(`<meta http-equiv="refresh" content="${opts.refresh}">`) : ""}<style>${raw(CSS)}</style></head>
+<body><header class="top"><a class="brand" href="/">${LOGO} kip</a><span class="muted small">for ${opts.business}</span>
+${opts.user ? html`<nav>${nav.map(([href, label]) => html`<a href="${href}" class="${opts.active === href ? "on" : ""}">${label}${href === "/approvals" && opts.waiting ? html`<span class="count">${opts.waiting}</span>` : ""}</a>`)}</nav>
+<span style="margin-left:auto" class="small muted">${opts.user} · <a href="/logout">Sign out</a></span>` : ""}</header>
+<main>${body}</main></body></html>`.s;
+}

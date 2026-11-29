@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Quiet Robot LLC
+//
+// First-time setup: `npm run setup`. Asks a few questions and writes .env
+// (secrets) and kip.config.json (everything else). Safe to run again: it keeps
+// what you already have unless you change it.
+import { cmd } from "./cli.ts";
+import { createInterface } from "node:readline/promises";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { parseEnv } from "node:util";
+
+const interactive = process.stdin.isTTY;
+const rl = interactive ? createInterface({ input: process.stdin, output: process.stdout }) : null;
+const env: Record<string, string | undefined> = existsSync(".env") ? { ...parseEnv(readFileSync(".env", "utf8")) } : {};
+const cfg = existsSync("kip.config.json") ? JSON.parse(readFileSync("kip.config.json", "utf8")) : null;
+
+async function ask(question: string, current = "", secret = false): Promise<string> {
+  if (!rl) return current;
+  const shown = current ? (secret ? " [keep current]" : ` [${current}]`) : "";
+  const a = (await rl.question(`${question}${shown}: `)).trim();
+  return a || current;
+}
+
+console.log("\nLet's set up Kip. Press Enter to accept the value in [brackets].\n");
+
+const business = await ask("Your business name", cfg?.business?.name ?? process.env.KIP_BUSINESS ?? "My Business");
+
+let password = await ask("Office password for signing in to Kip (8+ characters, leave blank to make one)", env.KIP_PASSWORD ?? "", true);
+let madePassword = false;
+if (password.length < 8) {
+  if (password) console.log("  That's shorter than 8 characters, so I made one for you.");
+  password = randomBytes(9).toString("base64url");
+  madePassword = true;
+}
+
+console.log("\nKip uses Claude for its thinking. Get an API key at https://console.anthropic.com (Settings > API keys).");
+const apiKey = await ask("Claude API key (starts with sk-ant-, leave blank to add later)", env.ANTHROPIC_API_KEY ?? process.env.ANTHROPIC_API_KEY ?? "", true);
+
+const documents = await ask("\nFolder with your documents (price sheets, policies, FAQs)", cfg?.documents ?? "./documents");
+rl?.close();
+
+// ---- .env: secrets and machine settings ----
+const out: Record<string, string> = {
+  ...Object.fromEntries(Object.entries(env).filter(([, v]) => v !== undefined)) as Record<string, string>,
+  KIP_PASSWORD: password,
+  KIP_SECRET: env.KIP_SECRET || randomBytes(24).toString("base64url"),
+  ANTHROPIC_API_KEY: apiKey,
+};
+out.PORT ||= "8484";
+out.HOST ||= "127.0.0.1";
+const lines = [
+  "# Kip settings. Keep this file private: it holds your passwords and keys.",
+  ...Object.entries(out).map(([k, v]) => `${k}=${/[\s#"']/.test(v) ? JSON.stringify(v) : v}`),
+  "",
+  "# Optional:",
+  ...["KIP_LOCAL_MODEL_URL", "KIP_LOCAL_MODEL", "QR_API_KEY", "QR_BASE_URL", "KIP_API_TOKEN"].filter((k) => !(k in out)).map((k) => `# ${k}=`),
+];
+writeFileSync(".env", lines.join("\n") + "\n");
+try { chmodSync(".env", 0o600); } catch { /* not supported on this system */ }
+
+// ---- kip.config.json: everything that isn't secret ----
+const config = cfg ?? {
+  dataDir: "./data",
+  models: { cloud: { model: "claude-opus-5-5", effort: "high", checkerEffort: "medium" } },
+  policy: { ownerRules: [] },
+  webhooks: {},
+  schedules: [],
+  plugins: [],
+  integrations: [],
+};
+config.business = { ...(config.business ?? {}), name: business };
+config.documents = documents;
+writeFileSync("kip.config.json", JSON.stringify({ business: config.business, ...config }, null, 2) + "\n");
+
+// ---- documents folder with one example so the first question has an answer ----
+if (!existsSync(documents)) {
+  mkdirSync(documents, { recursive: true });
+  writeFileSync(`${documents}/example-price-sheet.md`, `# Example price sheet (delete me)
+
+This is a sample so you can try Kip right away. Replace it with your own price
+sheets, policies, contracts and FAQs (PDF, Word, text, Markdown, CSV or HTML).
+
+- Standard service call: $185 per visit
+- After-hours surcharge: $75 flat
+- Minimum charge: $300
+- Cancellations less than 24 hours ahead are charged 50%.
+`);
+}
+
+console.log(`
+Done. Kip is set up for ${business}.
+${madePassword ? `\n  Your office password is:  ${password}\n  (It's saved in .env. Share it only with people who should use Kip.)\n` : ""}${apiKey ? "" : "\n  No Claude key yet: add ANTHROPIC_API_KEY to .env when you have one.\n"}
+Start Kip with:   ${cmd("start")}
+`);

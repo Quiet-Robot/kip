@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Quiet Robot LLC
+//
+// The Kip server.
+//
+//   npm run setup   (once: writes .env and kip.config.json)
+//   npm start
+//
+// Add-on jobs and tools (for example a private package of ready-made jobs)
+// are listed under "plugins" in the config. Each plugin is a module that
+// exports `jobs` and/or `tools`.
+import { cmd, openBrowser } from "./cli.ts";
+import { serve } from "@hono/node-server";
+import { pathToFileURL } from "node:url";
+import { resolve } from "node:path";
+import { existsSync } from "node:fs";
+import { createKip, createServer, loadConfig, type Job, type Tool } from "@quietrobot/kip-core";
+
+const [major, minor] = process.versions.node.split(".").map(Number);
+if (major < 22 || (major === 22 && minor < 13)) {
+  console.error(`Kip needs Node.js 22.13 or newer. This is ${process.versions.node}. Get it from https://nodejs.org`);
+  process.exit(1);
+}
+// Settings and secrets live in .env (made by `npm run setup`).
+if (existsSync(".env")) process.loadEnvFile(".env");
+
+const configPath = process.env.KIP_CONFIG ?? "./kip.config.json";
+if (!existsSync(configPath)) {
+  console.error(`Kip isn't set up yet. Run:  ${cmd("setup")}`);
+  process.exit(1);
+}
+const config = loadConfig(configPath);
+const password = process.env.KIP_PASSWORD;
+if (!password || password.length < 8) {
+  console.error("Kip needs an office password (8+ characters) in .env as KIP_PASSWORD. Run `" + cmd("setup") + "` to make one.");
+  process.exit(1);
+}
+
+const jobs: Job[] = [];
+const tools: Tool[] = [];
+for (const spec of config.plugins ?? []) {
+  const local = resolve(spec);
+  const mod = (await import(existsSync(local) ? pathToFileURL(local).href : spec)) as { jobs?: Job[]; tools?: Tool[] };
+  jobs.push(...(mod.jobs ?? []));
+  tools.push(...(mod.tools ?? []));
+  console.log(`  plugin ${spec}: ${mod.jobs?.length ?? 0} jobs, ${mod.tools?.length ?? 0} tools`);
+}
+
+const kip = await createKip(config, { jobs, extraTools: tools });
+const app = createServer(kip, { password, secret: process.env.KIP_SECRET, apiToken: process.env.KIP_API_TOKEN });
+const port = Number(process.env.PORT ?? 8484);
+const hostname = process.env.HOST ?? "127.0.0.1";
+serve({ fetch: app.fetch, port, hostname });
+
+const timer = setInterval(() => kip.tick().catch((e) => console.error("schedule tick failed:", e)), 60_000);
+kip.tick().catch(() => undefined);
+
+const shown = hostname === "0.0.0.0" ? "localhost" : hostname;
+openBrowser(`http://${shown === "127.0.0.1" ? "localhost" : shown}:${port}`);
+console.log(`\nKip for ${config.business.name} is running.`);
+console.log(`  Open:          http://${shown}:${port}  (sign in with any name and the office password)`);
+console.log(`  Claude:        ${kip.models.has("cloud") ? kip.models.name("cloud") : "off (add ANTHROPIC_API_KEY to .env)"}`);
+console.log(`  Local model:   ${kip.models.has("local") ? kip.models.name("local") : "off"}`);
+console.log(`  Documents:     ${config.documents ? `${config.documents} (${(kip.db.prepare("select count(*) as n from docs").get() as { n: number }).n} indexed)` : "none"}`);
+console.log(`  Running code:  ${process.env.QR_API_KEY ? "Quiet Robot Sandboxes" : process.env.KIP_ALLOW_UNSAFE_LOCAL_EXEC === "1" ? "this computer (unsafe dev mode)" : "off (Kip still does math with its calculator)"}`);
+console.log(`  Integrations:  ${kip.integrations.map((i) => `${i.name} (${i.tools.length} tools)`).join(", ") || "none"}`);
+const failed = kip.audit.list({}).filter((e) => e.action === "integration.failed");
+for (const f of failed) console.log(`  ! Integration ${f.detail.name} didn't start: ${f.detail.error}`);
+if (!kip.models.has("cloud") && !kip.models.has("local")) console.log("\n  ! No AI model yet. Add ANTHROPIC_API_KEY to .env and restart, or try `" + cmd("demo") + "`.");
+console.log("");
+
+const shutdown = async () => { clearInterval(timer); await kip.close(); process.exit(0); };
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);

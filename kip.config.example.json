@@ -1,0 +1,34 @@
+{
+  "business": { "name": "Your Business" },
+  "dataDir": "./data",
+  "documents": "./documents",
+  "models": {
+    "cloud": { "model": "claude-opus-5-5", "effort": "high", "checkerEffort": "medium" }
+  },
+  "policy": {
+    "alwaysAsk": [],
+    "blocked": [],
+    "autoAllow": [],
+    "backgroundMaySend": false,
+    "threshold": 0.8,
+    "ownerRules": [
+      "Never offer a discount above 10% without asking.",
+      "Ask before contacting anyone at a company we haven't worked with."
+    ]
+  },
+  "webhooks": {
+    "ask": "replace-with-a-long-random-token"
+  },
+  "schedules": [],
+  "plugins": [],
+  "integrations": [
+    {
+      "name": "tickets",
+      "command": "npx",
+      "args": ["tsx", "packages/integrations/examples/crm/server.ts"],
+      "env": { "TICKETS_FILE": "./data/tickets.json" },
+      "risk": { "list_tickets": "read", "create_ticket": "change" },
+      "labels": { "create_ticket": "Open a job ticket for {customer}: {summary}" }
+    }
+  ]
+}

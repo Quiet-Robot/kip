@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Quiet Robot LLC
+// Puts the pieces together from one config file.
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { Audit } from "./audit.ts";
+import { Checker, DEFAULT_POLICY, type Policy } from "./checker.ts";
+import { DataRules, DEFAULT_RULES, type DataRule } from "./datarules.ts";
+import { all, now, one, openDb, run, type Db } from "./db.ts";
+import { Engine } from "./engine.ts";
+import { loadIntegration, type IntegrationConfig, type LoadedIntegration } from "./integrations.ts";
+import { askKip, type Job } from "./jobs.ts";
+import { Models, type ModelConfig } from "./models.ts";
+import { sandboxFromEnv, type SandboxRunner } from "./sandbox.ts";
+import { builtinTools, indexFolder, type Mailer } from "./tools/builtin.ts";
+import type { Tool } from "./tools/types.ts";
+
+export interface KipConfig {
+  business: { name: string };
+  /** Where Kip keeps its database. Default ./data */
+  dataDir?: string;
+  /** A folder of the business's documents to index for search. */
+  documents?: string;
+  models: ModelConfig;
+  policy?: Partial<Policy>;
+  /** Replaces the default data rules when given. */
+  dataRules?: DataRule[];
+  integrations?: IntegrationConfig[];
+  /** Jobs that run on their own, e.g. { "job": "followups", "everyMinutes": 1440 } */
+  schedules?: { job: string; everyMinutes: number; input?: Record<string, string> }[];
+  /** Jobs that may be started by a web form or another system: job id -> secret token. */
+  webhooks?: Record<string, string>;
+  /** Modules exporting extra `jobs` and/or `tools` (e.g. a private package of ready-made jobs). Loaded by the server. */
+  plugins?: string[];
+  /** Set by `npm run demo`: shows a banner saying answers are scripted. */
+  demo?: boolean;
+}
+
+export interface Kip {
+  config: KipConfig;
+  db: Db;
+  audit: Audit;
+  engine: Engine;
+  checker: Checker;
+  rules: DataRules;
+  models: Models;
+  integrations: LoadedIntegration[];
+  tick(): Promise<void>;
+  close(): Promise<void>;
+}
+
+export function loadConfig(path: string): KipConfig {
+  if (!existsSync(path)) throw new Error(`No config at ${path}. Copy kip.config.example.json to get started.`);
+  const raw = JSON.parse(readFileSync(path, "utf8"));
+  // Secrets come from the environment, never the config file.
+  raw.models ??= {};
+  const hasKey = !!(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN || raw.models.cloud?.apiKey);
+  if (hasKey) raw.models.cloud ??= {};
+  else delete raw.models.cloud; // no key: don't pretend Claude is available
+  if (process.env.KIP_LOCAL_MODEL_URL) raw.models.local = { model: process.env.KIP_LOCAL_MODEL ?? "local", baseURL: process.env.KIP_LOCAL_MODEL_URL, ...(raw.models.local ?? {}) };
+  return raw as KipConfig;
+}
+
+export async function createKip(config: KipConfig, opts: { jobs?: Job[]; extraTools?: Tool[]; sandbox?: SandboxRunner; mailer?: Mailer; dbPath?: string } = {}): Promise<Kip> {
+  const dataDir = resolve(config.dataDir ?? "./data");
+  const db = openDb(opts.dbPath ?? resolve(dataDir, "kip.db"));
+  const audit = new Audit(db);
+  const rules = new DataRules(config.dataRules ?? DEFAULT_RULES);
+  const models = new Models(config.models ?? {});
+  const checker = new Checker(models, rules, { ...DEFAULT_POLICY, ...(config.policy ?? {}) });
+  const sandbox = opts.sandbox ?? sandboxFromEnv();
+
+  const integrations: LoadedIntegration[] = [];
+  for (const ic of config.integrations ?? []) {
+    try {
+      integrations.push(await loadIntegration(ic));
+      audit.log("integration.connected", { name: ic.name }, { actor: "system" });
+    } catch (err) {
+      audit.log("integration.failed", { name: ic.name, error: (err as Error).message.slice(0, 300) }, { actor: "system" });
+    }
+  }
+  const canRunCode = !!opts.sandbox || !!process.env.QR_API_KEY || process.env.KIP_ALLOW_UNSAFE_LOCAL_EXEC === "1";
+  const tools = [...builtinTools({ mailer: opts.mailer, canRunCode }), ...(opts.extraTools ?? []), ...integrations.flatMap((i) => i.tools)];
+  const jobs = [askKip, ...(opts.jobs ?? [])];
+
+  if (config.documents && existsSync(config.documents)) {
+    const r = await indexFolder(db, resolve(config.documents));
+    audit.log("documents.indexed", r, { actor: "system" });
+  }
+
+  const engine = new Engine({ db, audit, models, checker, rules, sandbox, tools, jobs, businessName: config.business.name });
+
+  // Schedules from config. Each keeps its own clock in the database.
+  for (const s of config.schedules ?? []) {
+    const id = `sch_${s.job}`;
+    if (!one(db, "select id from schedules where id = ?", id)) {
+      run(db, "insert into schedules (id, job, every_minutes, input, next_run_at) values (?,?,?,?,?)", id, s.job, s.everyMinutes, JSON.stringify(s.input ?? {}), now());
+    } else {
+      run(db, "update schedules set every_minutes = ?, input = ? where id = ?", s.everyMinutes, JSON.stringify(s.input ?? {}), id);
+    }
+  }
+
+  async function tick() {
+    const due = all<{ id: string; job: string; every_minutes: number; input: string }>(db, "select * from schedules where enabled = 1 and next_run_at <= ?", now());
+    for (const s of due) {
+      run(db, "update schedules set last_run_at = ?, next_run_at = ? where id = ?", now(), new Date(Date.now() + s.every_minutes * 60_000).toISOString(), s.id);
+      if (!engine.job(s.job)) continue;
+      await engine.start({ jobId: s.job, input: JSON.parse(s.input), mode: "background", actor: "schedule" });
+    }
+  }
+
+  engine.resumeAll();
+  return {
+    config, db, audit, engine, checker, rules, models, integrations, tick,
+    async close() {
+      for (const i of integrations) await i.close().catch(() => undefined);
+      db.close();
+    },
+  };
+}

@@ -1,0 +1,14 @@
+{
+  "name": "@quietrobot/kip-integrations",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Integration kit for Kip: helpers for building a client's custom integration as an MCP server, plus examples.",
+  "license": "Apache-2.0",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  }
+}

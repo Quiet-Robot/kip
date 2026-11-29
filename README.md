@@ -1,1 +1,142 @@
-# kip
+# Kip
+
+**Kip by Quiet Robot is a private AI helper for small businesses.** It looks
+things up in your own documents and contacts, works out numbers, drafts emails
+and updates your records. It runs on your own computer, and it stops and asks
+before anything important happens.
+
+![Kip asking for an OK before sending an email](docs/screenshots/run-desktop.png)
+
+## Try it in two minutes
+
+You need [Node.js](https://nodejs.org) 22.13 or newer and git. No API key needed
+for the demo.
+
+**Don't have Node.js yet?** (`npm: command not found` means you don't.) On a Mac
+with [Homebrew](https://brew.sh), run `brew install node`. Otherwise download the
+LTS installer from [nodejs.org](https://nodejs.org), install it, then open a new
+terminal window. `node -v` should print v22.13 or higher.
+
+```bash
+git clone https://github.com/Quiet-Robot/kip.git
+cd kip
+npm install
+npm run demo
+```
+
+Open http://localhost:8484, sign in with any name and the password `kip-demo`,
+pick **Ask Kip** and paste:
+
+> Work out a quote for sara@example.com: two service calls, one after hours. Draft the email.
+
+Kip looks up the prices, does the math, drafts the email, and then waits for you
+to approve or decline sending it. In the demo, a script plays the part of the AI
+model. Everything else is the real Kip, and nothing leaves your computer.
+
+## Set it up for your business
+
+```bash
+npm run setup     # asks for your business name, an office password and your Claude API key
+npm start         # then open http://localhost:8484
+```
+
+`npm run setup` takes a minute. It asks for:
+
+1. **Your business name.**
+2. **An office password.** Everyone who uses Kip signs in with their own name
+   and this password. Leave it blank and Kip makes one for you.
+3. **A Claude API key.** Kip uses Claude to think. Get a key at
+   [console.anthropic.com](https://console.anthropic.com) (Settings > API keys).
+   You can skip it and add it to `.env` later.
+4. **Your documents folder** (default `./documents`). Put price sheets,
+   policies, contracts and FAQs there as PDF, Word (.docx), text, Markdown, CSV
+   or HTML files. Kip reads the folder each time it starts.
+
+It saves your answers in two files: `.env` (password and keys, keep it
+private) and `kip.config.json` (everything else). You can run it again any time
+to change them.
+
+## What Kip does on its own, and what it asks about
+
+* **It asks first.** Every action goes through *Kip Check*. Looking things up,
+  doing math and drafting happen on their own. Sending, changing records, or
+  anything you didn't clearly ask for waits on the **Needs your OK** page.
+  Anything involving money always asks.
+* **Your private data stays private.** Kip recognizes Social Security numbers,
+  card numbers, bank details, passwords and health record numbers. It hides
+  them from cloud AI, keeps some on your own machine only, and won't let them
+  leave the business. You can change these rules in `kip.config.json`.
+* **It can't be talked into things.** Text hidden in an email, a web form or a
+  document can't give Kip permission. Only the people who run the business can.
+* **Everything is on the record.** The **Activity** page shows every step and
+  who approved what, and it can tell if the record was tampered with.
+
+## Optional extras
+
+All of these go in `.env`. Restart Kip after changing it.
+
+| Want to... | Add |
+|---|---|
+| Run bigger calculations and file conversions in an isolated machine with no internet | `QR_API_KEY=` and `QR_BASE_URL=` for [Quiet Robot Sandboxes](https://quietrobot.ai) |
+| Keep sensitive work on your own computer | `KIP_LOCAL_MODEL_URL=` and `KIP_LOCAL_MODEL=` for any model server that speaks the Anthropic Messages API (for example Ollama or vLLM) |
+| Let Kip use the JSON API | `KIP_API_TOKEN=` (any long random text) |
+| Let other computers on your network reach Kip | `HOST=0.0.0.0` (only on a network you trust) |
+
+Without Sandboxes, Kip still does arithmetic with its built-in calculator; it
+just can't run programs. Developers can set `KIP_ALLOW_UNSAFE_LOCAL_EXEC=1` to
+run code directly on their own machine with no isolation. Never do that with
+real business data.
+
+**Email.** The open version doesn't connect to a mail server yet. When you
+approve an email, Kip puts it in the **Outbox**, ready to copy into your own
+email.
+
+**Connecting your own software** (a CRM, a booking system, accounting): see
+[packages/integrations](packages/integrations/README.md). An integration is a
+small MCP server, and every action it offers goes through Kip Check.
+`kip.config.example.json` shows every setting, including an example
+integration.
+
+**Add-on jobs.** Modules that export `jobs` and `tools` can be listed under
+`plugins` in `kip.config.json`. Quiet Robot's ready-made jobs (quotes, new
+inquiries, follow-ups) come with Quiet Robot's setup service.
+
+## If something goes wrong
+
+| You see | Do this |
+|---|---|
+| `Kip isn't set up yet` | Run `npm run setup`. |
+| `npm: command not found` | Node.js isn't installed. See "Don't have Node.js yet?" above. |
+| `Kip needs Node.js 22.13 or newer` | Install the current Node.js from [nodejs.org](https://nodejs.org). |
+| "Kip has no AI model yet" on the home page | Add `ANTHROPIC_API_KEY=` to `.env` and restart Kip. |
+| "Claude didn't accept the API key" | Check the key in `.env`, then restart. |
+| `EADDRINUSE` | Something else is using port 8484. Set `PORT=8485` in `.env`. |
+| Kip can't find a document | Make sure it's in your documents folder as a PDF, Word or text file, then restart Kip. Scanned PDFs with no text in them can't be read yet. |
+
+## For developers
+
+```bash
+npm run typecheck
+npm test     # end-to-end tests with a scripted model: prompt injection, private data, approvals, integrations
+npm run dev  # restarts when you change code
+```
+
+| Path | What |
+|---|---|
+| `packages/core` | The helper loop, Kip Check, data rules, approvals, activity log, Sandboxes runner, web app |
+| `packages/integrations` | Kit for building integrations as MCP servers, with an example |
+| `apps/kip` | The Kip server, `npm run setup` and `npm run demo` |
+| `docs/ARCHITECTURE.md` | How it works |
+
+A Dockerfile is included but is experimental; see the comments at its top.
+Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). To report
+a security problem, see [SECURITY.md](SECURITY.md).
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). Third-party
+packages and their licenses are listed in
+[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+
+Kip and Quiet Robot are trademarks of Quiet Robot LLC. Need help setting Kip up
+for your business, or a custom integration? Write to hello@quietrobot.ai.

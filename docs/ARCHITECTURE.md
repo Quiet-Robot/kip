@@ -1,0 +1,90 @@
+# Kip architecture
+
+Kip is a private AI helper for a small business. It does routine office work
+(quotes, new inquiries, follow-ups, finding things in documents) and stops for
+a person before anything important. It runs on the client's own box or in
+their own cloud account. Code it writes runs in Quiet Robot Sandboxes.
+
+## One request, start to finish
+
+```
+ owner (web app)  ─┐
+ web form (hook)  ─┼─▶ Engine.start ─▶ data rules scan ─▶ route: cloud (Claude) or local model
+ schedule         ─┘        │                                   (redact private values for cloud)
+                            ▼
+                 ┌──── model turn (Anthropic SDK; local = same API, other baseURL) ◀───────┐
+                 │          │ wants to use tools                                            │
+                 │          ▼                                                               │
+                 │   Kip Check, for each action                                             │
+                 │     1. fixed rules (code): risk level, data may not leave, money asks,    │
+                 │        background may not send, blocked tools                             │
+                 │     2. isolated checker model: "do the owner's words cover this?"          │
+                 │        sees owner words + rules + action only; must quote; server         │
+                 │        verifies quote; unsure = ask; local unsure → escalate to Claude    │
+                 │          │                                                               │
+                 │   allow ─┼─▶ run tool (built-in, Sandboxes, or MCP integration)          │
+                 │   block ─┼─▶ "not allowed: why" back to the model                        │
+                 │   ask  ──┴─▶ approval card; run saved as waiting_approval                 │
+                 │                  │ person approves (bound to exact args, once) / declines │
+                 │                  ▼                                                       │
+                 │   all actions answered → results screened (redact / withhold) ──────────┘
+                 │
+                 └──── no more tools → summary for the owner; owner can reply to continue
+```
+
+Every arrow above writes a line to the audit log. Each line carries the hash
+of the one before it, so an edited or deleted line shows up on the Activity
+page as "log altered at entry N".
+
+## Pieces (`packages/core/src`)
+
+| File | What it does |
+|---|---|
+| `engine.ts` | The persisted loop. Saves the conversation after every step, so a run can wait hours for an OK and survive a restart. Holds tool calls per turn until every one has an answer, then sends all results back in one message. |
+| `checker.ts` | Kip Check: fixed rules, then the isolated checker model with the quote check. |
+| `datarules.ts` | Per-client private data rules: `keep_local`, `redact` or `block`, plus whether each kind may leave the business. Pattern based on purpose: predictable and testable. |
+| `models.ts` | Cloud (Claude, default `claude-opus-5-5`, server-side fallbacks on) and local (any server that speaks the Anthropic Messages API: vLLM, Ollama, llama.cpp, LM Studio). |
+| `sandbox.ts` | Runs code in Quiet Robot Sandboxes: one sandbox per step, no internet, destroyed after. `local-dev` runs code on the host and is off unless a developer turns it on. |
+| `tools/builtin.ts` | Documents search (SQLite full-text), contacts, email drafts and sending, code in a sandbox, notes. |
+| `integrations.ts` | Loads MCP servers from config. Each tool gets a risk level and a plain-language label. |
+| `audit.ts` | Hash-chained activity log with verify and export. |
+| `web/` | The owner's web app (server-rendered, no outside requests) and the JSON API and webhooks. |
+| `db.ts` | One SQLite file (`node:sqlite`, no native modules). |
+
+## Prior art
+
+Kip's approach to permission builds on ideas published by others:
+
+* **n8n's Nod** (Apache-2.0, [nod.n8n.io](https://nod.n8n.io/)): check every
+  action against the owner's request and rules; make the checker quote the
+  words that allow an action and verify the quote in code; never let pages,
+  emails or tool results grant permission; bind each approval to the exact
+  action and use it once; limit background work to reads and drafts; learn
+  memory only from the owner's own messages. Kip reimplements these ideas in
+  its own code; no Nod code is used.
+* **Typed decision models and their evaluations**: ask the checker one typed
+  question (covered or not, a quote, a confidence) and let the application's
+  code enforce the policy; escalate only low-confidence answers to a bigger
+  model; keep fixed rules in front of any model, because surrounding text can
+  flip a model's answer.
+
+## What's deliberately simple in v1
+
+* One shared office password for the web app (with each person's name for the
+  log). Per-person accounts and roles come later.
+* Text documents only for search (`.txt .md .csv .json .html .eml ...`). PDFs,
+  Word and scans need an extraction step.
+* Email "send" marks the message approved in the outbox unless a mailer is
+  plugged in (`createKip(..., { mailer })`). No SMTP or Gmail connection yet.
+* One process, one SQLite file, schedules checked once a minute.
+
+## Build order
+
+1. ✅ Core loop, data rules, Kip Check, approvals, audit log, SQLite store.
+2. ✅ Built-in tools, Sandboxes runner, MCP integrations, owner web app, webhooks, schedules.
+3. ✅ Plugins for add-on jobs and tools (Quiet Robot's ready-made jobs for quoting,
+   intake, follow-ups and document answers ship as a separate add-on).
+4. Next: real mail (SMTP or Gmail via an integration), PDF and Word text extraction,
+   per-person accounts, a real local model on a client box, an eval set of real
+   tool calls with planted-context attacks (run against the local and cloud checkers).
+5. Then: packaging (Docker image, installer for an office mini PC).

@@ -368,6 +368,48 @@ test("documents: PDFs and Word files are searchable alongside text files", async
   assert.deepEqual(hit("invoices"), ["contract.docx"]);
 });
 
+test("rules page: the owner picks per action, the choice is used at once, logged, and kept after a restart", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "kip-rules-"));
+  let offered: string[] = [];
+  const fake = await new FakeModel((r) => {
+    if (isChecker(r)) throw new Error("fixed rules should decide this");
+    offered = r.tools.map((t) => t.name);
+    return turnNo(r) === 0 ? [call("search_documents", { query: "after hours" })] : [text("Done.")];
+  }).start();
+  const config = { business: { name: "Test Plumbing Co" }, documents: docsDir, models: { cloud: { baseURL: fake.url, apiKey: "test", model: "claude-opus-5-5" } } };
+  let kip = await createKip(config, { dbPath: join(dir, "kip.db") });
+  try {
+    const app = createServer(kip, { password: "correct horse" });
+    const ok = await app.request("/login", { method: "POST", body: new URLSearchParams({ name: "Dana", password: "correct horse" }) });
+    const cookie = ok.headers.get("set-cookie")!.split(";")[0];
+    const page1 = await (await app.request("/rules", { headers: { cookie } })).text();
+    assert.match(page1, /name="mode_send_email"/);
+    const saved = await app.request("/rules/actions", { method: "POST", headers: { cookie }, body: new URLSearchParams({ mode_search_documents: "ask", mode_send_email: "off", mode_calculate: "decide", mode_nope: "off", mode_save_contact: "whatever" }) });
+    assert.equal(saved.status, 302);
+    assert.equal(kip.checker.modeOf("search_documents"), "ask");
+    assert.equal(kip.checker.modeOf("send_email"), "off");
+    assert.equal(kip.checker.modeOf("save_contact"), "decide", "unknown choices are ignored");
+    const changes = kip.db.prepare("select actor, detail from audit where action = 'rules.changed' order by seq").all() as { actor: string; detail: string }[];
+    assert.deepEqual(changes.map((c) => JSON.parse(c.detail).tool), ["search_documents", "send_email"], "only real changes are logged");
+    assert.equal(changes[0].actor, "person:Dana");
+    assert.match(await (await app.request("/rules", { headers: { cookie } })).text(), /<option value="off" selected>Off<\/option>/);
+
+    // Used at once: a lookup now waits for a person, and the turned-off action isn't even offered.
+    const r0 = await kip.engine.start({ jobId: "ask", input: { request: "What do we charge after hours?" }, wait: true });
+    assert.equal((await waitFor(kip, r0.id)).status, "waiting_approval");
+    assert.match((kip.db.prepare("select reason from approvals").get() as { reason: string }).reason, /approve this kind of action every time/);
+    assert.ok(offered.includes("search_documents") && !offered.includes("send_email"));
+    assert.equal(kip.setToolMode("no_such_tool", "off", "Dana").ok, false);
+
+    // Kept after a restart.
+    await kip.close();
+    kip = await createKip(config, { dbPath: join(dir, "kip.db") });
+    assert.equal(kip.checker.modeOf("send_email"), "off");
+    kip.setToolMode("send_email", "decide", "Dana");
+    assert.equal(kip.checker.modeOf("send_email"), "decide");
+  } finally { await kip.close(); await fake.stop(); }
+});
+
 test("change it: a person can edit an email before approving, the edit is recorded, and private data still can't leave", async () => {
   const { fake, kip } = await makeKip((r) => {
     if (isChecker(r)) return [call("decide", { covered: false, quote: "", confidence: 0.2, reason: "The owner asked for a draft." })];

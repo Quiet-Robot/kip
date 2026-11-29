@@ -28,6 +28,8 @@ export interface ToolContext {
   /** The owner's own words for this run (what can grant permission). */
   ownerText: string[];
   mode: "owner" | "background";
+  /** Set when a person approved this exact action on its approval card. */
+  approvedBy?: string;
 }
 
 export interface Tool {
@@ -38,6 +40,16 @@ export interface Tool {
   run(args: Record<string, unknown>, ctx: ToolContext): Promise<string>;
   /** Where the tool came from: "built-in" or an integration name. */
   source?: string;
+  /**
+   * Extra argument names that say where this action goes (beyond the usual
+   * to, cc, email, phone...). The grounding check reads these too.
+   */
+  recipientArgs?: string[];
+  /**
+   * This action saves an address that later counts as a known recipient
+   * (a contact's email or phone). Changing one is grounded like a send.
+   */
+  savesRecipient?: boolean;
 }
 
 export function defineTool(t: Tool): Tool {

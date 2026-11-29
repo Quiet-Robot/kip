@@ -12,6 +12,7 @@ import { loadIntegration, type IntegrationConfig, type LoadedIntegration } from 
 import { askKip, type Job } from "./jobs.ts";
 import { Models, type ModelConfig } from "./models.ts";
 import { sandboxFromEnv, type SandboxRunner } from "./sandbox.ts";
+import { DecisionShare, shareFromEnv, type ShareConfig } from "./sharing.ts";
 import { builtinTools, indexFolder, type Mailer } from "./tools/builtin.ts";
 import type { Tool } from "./tools/types.ts";
 
@@ -45,6 +46,8 @@ export interface Kip {
   audit: Audit;
   engine: Engine;
   checker: Checker;
+  /** Sharing Kip Check decisions with Quiet Robot; null when off (the default). */
+  share: DecisionShare | null;
   rules: DataRules;
   models: Models;
   integrations: LoadedIntegration[];
@@ -66,14 +69,14 @@ export function loadConfig(path: string): KipConfig {
   return raw as KipConfig;
 }
 
-export async function createKip(config: KipConfig, opts: { jobs?: Job[]; extraTools?: Tool[]; sandbox?: SandboxRunner; mailer?: Mailer; dbPath?: string } = {}): Promise<Kip> {
+export async function createKip(config: KipConfig, opts: { jobs?: Job[]; extraTools?: Tool[]; sandbox?: SandboxRunner; mailer?: Mailer; dbPath?: string; share?: ShareConfig | null; fetch?: typeof fetch } = {}): Promise<Kip> {
   const dataDir = resolve(config.dataDir ?? "./data");
   const db = openDb(opts.dbPath ?? resolve(dataDir, "kip.db"));
   const audit = new Audit(db);
   const rules = new DataRules(config.dataRules ?? DEFAULT_RULES);
   const models = new Models(config.models ?? {});
   const contacts = () => {
-    const rows = all<{ email: string | null; phone: string | null }>(db, "select email, phone from contacts");
+    const rows = all<{ email: string | null; phone: string | null }>(db, "select email, phone from contacts where verified = 1");
     return { emails: rows.flatMap((r) => (r.email ? [r.email] : [])), phones: rows.flatMap((r) => (r.phone ? [r.phone] : [])) };
   };
   const checker = new Checker(models, rules, { ...DEFAULT_POLICY, ...(config.policy ?? {}) }, contacts);
@@ -97,7 +100,12 @@ export async function createKip(config: KipConfig, opts: { jobs?: Job[]; extraTo
     audit.log("documents.indexed", r, { actor: "system" });
   }
 
-  const engine = new Engine({ db, audit, models, checker, rules, sandbox, tools, jobs, businessName: config.business.name });
+  // Off unless the owner set KIP_SHARE_URL and KIP_SHARE_TOKEN (docs/SHARING.md).
+  const shareConfig = opts.share !== undefined ? opts.share : shareFromEnv();
+  const share = shareConfig ? new DecisionShare(db, rules, config.business.name, shareConfig, opts.fetch) : null;
+  if (share) audit.log("sharing.on", { url: new URL(shareConfig!.url).host }, { actor: "system" });
+
+  const engine = new Engine({ db, audit, models, checker, rules, sandbox, tools, jobs, businessName: config.business.name, share });
 
   // The owner's choices from the Rules page override the config, per action.
   const loadToolModes = () => {
@@ -130,6 +138,7 @@ export async function createKip(config: KipConfig, opts: { jobs?: Job[]; extraTo
   }
 
   async function tick() {
+    if (share) await share.flush().catch(() => 0);
     const due = all<{ id: string; job: string; every_minutes: number; input: string }>(db, "select * from schedules where enabled = 1 and next_run_at <= ?", now());
     for (const s of due) {
       run(db, "update schedules set last_run_at = ?, next_run_at = ? where id = ?", now(), new Date(Date.now() + s.every_minutes * 60_000).toISOString(), s.id);
@@ -140,7 +149,7 @@ export async function createKip(config: KipConfig, opts: { jobs?: Job[]; extraTo
 
   engine.resumeAll();
   return {
-    config, db, audit, engine, checker, rules, models, integrations, tick, setToolMode,
+    config, db, audit, engine, checker, share, rules, models, integrations, tick, setToolMode,
     async close() {
       for (const i of integrations) await i.close().catch(() => undefined);
       db.close();

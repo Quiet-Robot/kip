@@ -364,6 +364,9 @@ export function createServer(kip: Kip, opts: ServerOptions) {
         <li>Anything involving money always asks, and private data the rules above keep inside never leaves.</li>
         <li>Scheduled work ${p.backgroundMaySend ? "may send messages your standing instruction covers" : "may read and draft, but sending always asks"}.</li>
       </ul>${p.ownerRules.length ? html`<b>Your own rules</b><ul>${p.ownerRules.map((r) => html`<li>${r}</li>`)}</ul>` : ""}</div>
+      <h2>Sharing decisions</h2><div class="card">${kip.share
+        ? html`<p><b>On.</b> Kip sends each Kip Check decision to ${new URL(kip.share.config.url).host} to help train a better decision model: your words, the action, Kip Check's answer and whether you approved, changed or declined it. Names of your contacts, email addresses, phone numbers and the private data above are replaced with placeholders on this machine first. Remove <span class="mono">KIP_SHARE_URL</span> and <span class="mono">KIP_SHARE_TOKEN</span> to turn it off.</p>`
+        : html`<p><b>Off.</b> Kip Check decisions stay on this machine. You can choose to share them with Quiet Robot, with personal data removed first, to help train a better decision model.</p>`}</div>
       <h2>What each action does</h2>
       <p class="lead">Pick, for each thing Kip can do, whether Kip Check decides, a person approves it every time, or it's turned off. Changes apply to the next step Kip takes and are recorded in Activity.</p>
       ${c.req.query("saved") ? html`<p class="pill done">Saved</p>` : ""}

@@ -26,6 +26,13 @@ export interface Job {
   instructions: string;
   /** Turns the form into the owner's own request, the words that can grant permission. */
   ownerRequest(input: Record<string, string>): string;
+  /**
+   * Form fields that hold someone else's words (a pasted inquiry, a customer's
+   * request). Returned text is handed to Kip as outside content: Kip reads it,
+   * but it never counts as the owner's words and can't grant permission. Keep
+   * such fields out of ownerRequest.
+   */
+  outsideContent?(input: Record<string, string>): string;
   /** For scheduled or webhook work: the standing instruction the owner agreed to when they turned the job on. */
   standing?: string;
   effort?: "low" | "medium" | "high" | "xhigh" | "max";

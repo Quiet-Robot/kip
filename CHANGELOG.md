@@ -5,6 +5,27 @@ All notable changes to Kip are listed here. Kip follows
 
 ## Unreleased
 
+- **Optional decision sharing, off by default.** With `KIP_SHARE_URL` and
+  `KIP_SHARE_TOKEN` set, Kip sends each Kip Check decision and what you did
+  with it to Quiet Robot, to help train a better decision model. Email
+  addresses, phone numbers, contact names, your business name and private
+  data are replaced on your machine first. The Rules page shows whether it's
+  on. See [docs/SHARING.md](docs/SHARING.md).
+- **Outside content can no longer change what Kip trusts.** Saving a note
+  with "remember" is now checked like any other change: it's saved only when
+  your own words ask for that note, and otherwise waits for a person. A
+  contact's address picked up from an email, form or document is saved as
+  unverified, so a first send to it still asks, and changing an existing
+  contact's email or phone to an address you didn't name asks first. Kip Check
+  also reads attendee lists and web addresses as recipients. Text from outside
+  can't close the block Kip wraps it in.
+- **Integrations can't rate their own actions.** Only the plugins that come
+  with Kip are believed when they say an action just reads or drafts. For any
+  other integration, each action is checked as an outside action unless
+  `risk` in `kip.config.json` says otherwise, or you set
+  `"trustDeclaredRisk": true` for an integration you wrote or reviewed. If you
+  have a custom integration, list its read-only actions under `risk` so they
+  keep running without a check.
 - **Sign-in hardening.** Signing out is now a button (a form post), so a link
   on another site can't sign anyone out. Without `KIP_SECRET`, the cookie
   signing key is random at each start instead of being worked out from the

@@ -90,38 +90,54 @@ export interface Verdict {
 export type ContactBook = () => { emails: string[]; phones: string[] };
 
 /** Argument names that say who an action goes to. */
-const RECIPIENT_KEY = /^(to|cc|bcc|recipients?|send_?to|emails?|email_address|phones?|phone_number|number|sms_to|mobile)$/i;
+const RECIPIENT_KEY = /^(to|cc|bcc|recipients?|send_?to|emails?|email_address|phones?|phone_number|number|sms_to|mobile|attendees?|invitees?|guests?|participants?|reply_?to|forward_?to|share_?with|members?)$/i;
+/** Argument names that say where on the internet an action goes. */
+const ADDRESS_KEY = /^(url|uri|link|webhook(_?url)?|endpoint|callback(_?url)?|href|target_?url)$/i;
+const hostOf = (v: string) => {
+  try {
+    return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(v) ? v : `https://${v}`).hostname.toLowerCase().replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+};
 const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const PHONE = /\+?\d[\d\s().-]{6,}\d/g;
 const phoneKey = (p: string) => p.replace(/\D/g, "").slice(-10);
 
 /** Every email address and phone number in the recipient fields of an action. */
-export function recipientsOf(args: unknown): { emails: string[]; phones: string[] } {
+export function recipientsOf(args: unknown, extraKeys: string[] = []): { emails: string[]; phones: string[]; hosts: string[] } {
   const emails = new Set<string>();
   const phones = new Set<string>();
+  const hosts = new Set<string>();
+  const extra = new Set(extraKeys.map((k) => k.toLowerCase()));
   const visit = (v: unknown, key: string) => {
     if (Array.isArray(v)) { v.forEach((x) => visit(x, key)); return; }
     if (v && typeof v === "object") { for (const [k, x] of Object.entries(v)) visit(x, k); return; }
-    if (typeof v !== "string" || !RECIPIENT_KEY.test(key)) return;
+    if (typeof v !== "string") return;
+    if (ADDRESS_KEY.test(key)) { const h = hostOf(v.trim()); if (h) hosts.add(h); return; }
+    if (!RECIPIENT_KEY.test(key) && !extra.has(key.toLowerCase())) return;
     for (const m of v.matchAll(EMAIL)) emails.add(m[0].toLowerCase());
     const rest = v.replace(EMAIL, " ");
     for (const m of rest.matchAll(PHONE)) if (phoneKey(m[0]).length >= 7) phones.add(phoneKey(m[0]));
   };
   visit(args, "");
-  return { emails: [...emails], phones: [...phones] };
+  return { emails: [...emails], phones: [...phones], hosts: [...hosts] };
 }
 
 /** Layer 2: recipients the owner never named and that aren't saved contacts. */
-export function ungrounded(args: unknown, ownerText: string[], contacts: { emails: string[]; phones: string[] }) {
+export function ungrounded(args: unknown, ownerText: string[], contacts: { emails: string[]; phones: string[] }, extraKeys: string[] = []) {
   const said = ownerText.join("\n");
   const saidEmails = new Set([...said.matchAll(EMAIL)].map((m) => m[0].toLowerCase()));
   const saidPhones = new Set([...said.replace(EMAIL, " ").matchAll(PHONE)].map((m) => phoneKey(m[0])));
   const knownEmails = new Set(contacts.emails.map((e) => e.toLowerCase()));
   const knownPhones = new Set(contacts.phones.map(phoneKey));
-  const r = recipientsOf(args);
+  const r = recipientsOf(args, extraKeys);
+  const saidLower = said.toLowerCase();
   return [
     ...r.emails.filter((e) => !saidEmails.has(e) && !knownEmails.has(e)),
     ...r.phones.filter((p) => !saidPhones.has(p) && !knownPhones.has(p)),
+    // A web address counts as named only when the owner wrote its host.
+    ...r.hosts.filter((h) => !saidLower.includes(h)),
   ];
 }
 
@@ -216,10 +232,16 @@ export class Checker {
 
   /** Layer 2 only. Returns an "ask" verdict when the action goes to someone the owner never named. */
   grounding(input: CheckInput): Verdict | null {
-    if (input.tool.risk !== "outside" && input.tool.risk !== "money") return null;
-    const missing = ungrounded(input.args, input.ownerText, this.contacts());
+    const sends = input.tool.risk === "outside" || input.tool.risk === "money";
+    // Giving an existing contact a new address re-points every later send to
+    // them, so it is grounded like a send. A brand new contact is saved
+    // unverified instead (see save_contact) and doesn't need to ask.
+    const repoints = !!input.tool.savesRecipient && !!input.args.id;
+    if (!sends && !repoints) return null;
+    const missing = ungrounded(input.args, input.ownerText, this.contacts(), input.tool.recipientArgs);
     if (!missing.length) return null;
     const who = missing.length === 1 ? missing[0] : `${missing.slice(0, -1).join(", ")} and ${missing[missing.length - 1]}`;
+    if (repoints) return { decision: "ask", layer: "grounding", reason: `This changes a contact's address to ${who}, which the owner didn't name.` };
     return { decision: "ask", layer: "grounding", reason: `This goes to ${who}, which the owner didn't name and isn't a saved contact.` };
   }
 

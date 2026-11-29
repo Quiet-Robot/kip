@@ -25,6 +25,13 @@ export interface IntegrationConfig {
   headers?: Record<string, string>;
   /** Risk per tool name. Tools not listed default to "outside", which means they are checked and often asked about. */
   risk?: Record<string, Risk>;
+  /**
+   * Use the risk levels this integration declares for its own actions. Always
+   * on for the plugins that come with Kip. Off by default for everything else:
+   * a server that says "this only reads" is the one thing Kip can't take its
+   * word for. Turn it on only for an integration you wrote or reviewed.
+   */
+  trustDeclaredRisk?: boolean;
   /** Plain-language label per tool for approval cards, with {arg} placeholders. */
   labels?: Record<string, string>;
 }
@@ -73,13 +80,16 @@ export async function loadIntegration(cfg: IntegrationConfig): Promise<LoadedInt
   const listed = await client.listTools();
   const tools: Tool[] = listed.tools.map((t) => {
     const fullName = safeName(`${cfg.name}__${t.name}`);
-    // What the integration suggests. The business's config always wins.
+    // What the integration suggests. The business's config always wins, and
+    // a suggestion is only believed from Kip's own plugins or an integration
+    // the config marks as trusted.
+    const trusted = !!cfg.use || cfg.trustDeclaredRisk === true;
     const meta = (t._meta?.[KIP_META] ?? {}) as { risk?: unknown; label?: unknown };
     const suggested = RISKS.includes(meta.risk as Risk) ? (meta.risk as Risk) : undefined;
     const label = cfg.labels?.[t.name] ?? (typeof meta.label === "string" ? meta.label : undefined);
     return {
       source: cfg.name,
-      risk: cfg.risk?.[t.name] ?? suggested ?? (t.annotations?.readOnlyHint ? "read" : "outside"),
+      risk: cfg.risk?.[t.name] ?? (trusted ? (suggested ?? (t.annotations?.readOnlyHint ? "read" : "outside")) : "outside"),
       spec: {
         name: fullName,
         description: `[${cfg.name}] ${t.description ?? t.name}`,

@@ -107,6 +107,10 @@ export function openDb(path: string): Db {
   const db = new DatabaseSync(path);
   db.exec("pragma journal_mode = wal; pragma foreign_keys = on;");
   db.exec(SCHEMA);
+  // Added after 0.1.0. Contacts saved before it were entered by the business,
+  // so they start out trusted; see save_contact for what "verified" means.
+  const cols = db.prepare("pragma table_info(contacts)").all() as { name: string }[];
+  if (!cols.some((c) => c.name === "verified")) db.exec("alter table contacts add column verified integer not null default 1");
   return db;
 }
 

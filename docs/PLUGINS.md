@@ -228,6 +228,10 @@ The usual ones:
 The plugins are small MCP servers in [`packages/plugins`](../packages/plugins),
 built with the [integration kit](../packages/integrations/README.md). Each
 action declares its risk level and approval-card label, and the business's
-config can override both. Tests: `npm test`. The email and calendar tests run
+config can override both. Kip believes a declared risk level only from these
+bundled plugins. For any other integration every action is checked as
+`outside` unless `risk` in `kip.config.json` says otherwise, or the
+integration is marked `"trustDeclaredRisk": true` because you wrote or
+reviewed it. Tests: `npm test`. The email and calendar tests run
 against real test servers (GreenMail and Radicale) when
 `KIP_TEST_GREENMAIL_JAR` and `KIP_TEST_RADICALE` are set, as they are in CI.

@@ -3,12 +3,6 @@
 All notable changes to Kip are listed here. Kip follows
 [semantic versioning](https://semver.org).
 
-## Unreleased
-
-### Changed
-- The README starts with the one-command installers.
-- The installers say when they're installing from a local copy (`KIP_SOURCE`).
-
 ## 0.1.0 (2026-11-29)
 
 First public release.
@@ -29,5 +23,9 @@ First public release.
 - **Add-on jobs** loaded from modules listed under `plugins`.
 - **One-command installers** for Mac, Linux and Windows that bring their own
   Node.js, and a no-API-key demo.
+- **Rules page** where the owner chooses, per action, whether Kip Check
+  decides, a person approves it every time, or it's turned off.
+- A guide for [running Kip on your own cloud server](docs/CLOUD.md) with HTTPS.
 - Sign-in with an office password, slowed down after repeated wrong guesses,
-  and strict security headers.
+  and strict security headers. Optional sign-in through your own gateway
+  (`KIP_GATEWAY_SECRET`), and `GET /api/runs?since=` for usage reports.

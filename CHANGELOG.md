@@ -5,6 +5,24 @@ All notable changes to Kip are listed here. Kip follows
 
 ## Unreleased
 
+- **Your own logic rules.** `policy.logic` in `kip.config.json` holds if-then
+  rules that Kip Check works out in code, before any AI is asked. Tests on the
+  action (which tool, its risk, its arguments, who it goes to, what you said)
+  combine with all, any and not, and each answers yes, no or can't tell.
+  `block` and `ask` rules hold on "can't tell"; `allow` rules only act on a
+  sure yes and never get past the money, private data, background-send or
+  recipient checks. The Rules page lists them in plain words, and Kip won't
+  start with a broken rule. See [docs/RULES.md](docs/RULES.md).
+- **Kip Decide.** `POST /api/decide` lets your own code ask Kip's decision
+  engine a question with a fixed set of answers and get one back with a
+  confidence, or none when it isn't sure. Up to 20 questions are answered at
+  the same time.
+- **Faster checks for several actions.** When Kip takes several actions in
+  one step, Kip Check now decides them all at the same time. They still run in
+  order.
+- **Confidence report.** `npm run eval:decide` now shows how well the
+  decision model's confidence matches how often it's right, and the lowest
+  threshold with no wrong allows on the test set.
 - **Kip uses Claude Haiku by default.** New installs use `claude-haiku-5-5`,
   the cheapest current Claude model, for everything (it was Claude Opus for
   the main work). Haiku costs about a fortieth as much and answers faster;

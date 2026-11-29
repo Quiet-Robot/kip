@@ -402,6 +402,33 @@ export class Engine {
     return { ok: true, message: approve ? "Approved and done." : "Declined." };
   }
 
+  /**
+   * A person approves an email draft Kip wrote, straight from the work page or
+   * the Outbox, optionally changing it first. This is the same as approving a
+   * held send: it runs the send step as that person, and still has to pass
+   * the fixed rules, so a draft can't send private data out.
+   */
+  async sendDraft(outboxId: string, by: string, changes: { to?: string; subject?: string; body?: string } = {}): Promise<{ ok: boolean; message: string }> {
+    const o = one<{ id: string; run_id: string | null; kind: string; to_addr: string | null; subject: string | null; body: string; status: string }>(this.o.db, "select * from outbox where id = ?", outboxId);
+    if (!o) return { ok: false, message: "No such draft." };
+    if (o.kind !== "email") return { ok: false, message: "Only email drafts can be sent from here." };
+    if (o.status !== "draft") return { ok: false, message: "This draft was already approved." };
+    const r = o.run_id ? this.getRun(o.run_id) : null;
+    if (!r) return { ok: false, message: "The work this draft came from is gone." };
+    const job = this.job(r.job);
+    const tool = job ? this.toolsFor(job).find((t) => t.spec.name === "send_email") : undefined;
+    if (!tool) return { ok: false, message: "Sending email isn't available here." };
+    const pick = (v: string | undefined, before: string | null) => (typeof v === "string" ? v.replace(/\r\n/g, "\n").trim() : before ?? "");
+    const args = { to: pick(changes.to, o.to_addr), subject: pick(changes.subject, o.subject), body: pick(changes.body, o.body), draft_id: o.id };
+    if (!args.to || !args.subject || !args.body) return { ok: false, message: "An email needs a recipient, a subject and a message." };
+    const verdict = this.o.checker.fixedRules({ tool, args, realArgs: args, mode: r.mode, ownerText: [], route: r.route, cloudAllowed: false });
+    if (verdict?.decision === "block") return { ok: false, message: `Not sent: ${verdict.reason}` };
+    const changed = (["to", "subject", "body"] as const).filter((k) => args[k] !== ((k === "to" ? o.to_addr : o[k]) ?? ""));
+    this.o.audit.log("outbox.approved", { id: o.id, changed: changed.length ? changed : undefined }, { runId: r.id, actor: `person:${by}` });
+    const res = await this.execute(r, tool, args, JSON.parse(r.owner_text), by);
+    return { ok: !res.isError, message: res.text };
+  }
+
   private settleSaved(id: string, pending: PendingCall[]) {
     run(this.o.db, "update runs set pending = ?, updated_at = ? where id = ?", JSON.stringify(pending), now(), id);
     return this.settle(id, pending);

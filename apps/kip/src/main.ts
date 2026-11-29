@@ -47,7 +47,7 @@ for (const spec of config.plugins ?? []) {
 }
 
 const kip = await createKip(config, { jobs, extraTools: tools });
-const app = createServer(kip, { password, secret: process.env.KIP_SECRET, apiToken: process.env.KIP_API_TOKEN, gatewaySecret: process.env.KIP_GATEWAY_SECRET || undefined });
+const app = createServer(kip, { password, secret: process.env.KIP_SECRET || undefined, trustProxy: process.env.KIP_TRUST_PROXY === "1", apiToken: process.env.KIP_API_TOKEN, gatewaySecret: process.env.KIP_GATEWAY_SECRET || undefined });
 const port = Number(process.env.PORT ?? 8484);
 const hostname = process.env.HOST ?? "127.0.0.1";
 serve({ fetch: app.fetch, port, hostname });
@@ -67,6 +67,12 @@ console.log(`  Integrations:  ${kip.integrations.map((i) => `${i.name} (${i.tool
 const failed = kip.audit.list({}).filter((e) => e.action === "integration.failed");
 for (const f of failed) console.log(`  ! Integration ${f.detail.name} didn't start: ${f.detail.error}`);
 if (!kip.models.has("cloud") && !kip.models.has("local")) console.log("\n  ! No AI model yet. Add ANTHROPIC_API_KEY to .env and restart, or try `" + cmd("demo") + "`.");
+if (!process.env.QR_API_KEY && process.env.KIP_ALLOW_UNSAFE_LOCAL_EXEC === "1") {
+  console.log("\n  !! KIP_ALLOW_UNSAFE_LOCAL_EXEC=1: code Kip writes runs directly on THIS computer, with no isolation");
+  console.log("  !! and without asking first. Anything Kip reads (an email, a document) could steer that code.");
+  console.log("  !! Use this on a developer machine only. Remove it from .env for real work.");
+}
+if (!process.env.KIP_SECRET) console.log("\n  ! KIP_SECRET isn't set, so everyone is signed out each time Kip restarts. `" + cmd("setup") + "` writes one to .env.");
 console.log("");
 
 const shutdown = async () => { clearInterval(timer); await kip.close(); process.exit(0); };

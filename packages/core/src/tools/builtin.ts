@@ -202,7 +202,8 @@ export function sendEmailTool(mailer?: Mailer): Tool {
     async run(a, { db, runId }) {
       const msg = { to: str(a.to), subject: str(a.subject), body: str(a.body) };
       let id = str(a.draft_id);
-      if (id && one(db, "select id from outbox where id = ? and status != 'sent'", id)) {
+      // Only a draft from this same piece of work: an id from elsewhere starts a new message.
+      if (id && one(db, "select id from outbox where id = ? and run_id = ? and status != 'sent'", id, runId)) {
         // The approved text wins over whatever the draft said before.
         run(db, "update outbox set to_addr=?, subject=?, body=? where id=?", msg.to, msg.subject, msg.body, id);
       } else {

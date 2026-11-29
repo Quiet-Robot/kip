@@ -5,6 +5,12 @@ All notable changes to Kip are listed here. Kip follows
 
 ## Unreleased
 
+- **Optional decision sharing, off by default.** With `KIP_SHARE_URL` and
+  `KIP_SHARE_TOKEN` set, Kip sends each Kip Check decision and what you did
+  with it to Quiet Robot, to help train a better decision model. Email
+  addresses, phone numbers, contact names, your business name and private
+  data are replaced on your machine first. The Rules page shows whether it's
+  on. See [docs/SHARING.md](docs/SHARING.md).
 - **Outside content can no longer change what Kip trusts.** Saving a note
   with "remember" is now checked like any other change: it's saved only when
   your own words ask for that note, and otherwise waits for a person. A

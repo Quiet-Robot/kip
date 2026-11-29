@@ -14,6 +14,7 @@ import type { Checker, Verdict } from "./checker.ts";
 import { DataRules } from "./datarules.ts";
 import type { Models, Route } from "./models.ts";
 import type { SandboxRunner } from "./sandbox.ts";
+import type { DecisionShare } from "./sharing.ts";
 import { toolAllowed, type Job } from "./jobs.ts";
 import type { Tool } from "./tools/types.ts";
 
@@ -62,6 +63,8 @@ export interface EngineOptions {
   businessName: string;
   maxSteps?: number;
   config?: Record<string, unknown>;
+  /** Sharing Kip Check decisions with Quiet Robot, when the owner turned it on (sharing.ts). */
+  share?: DecisionShare | null;
   /** Called when something needs a person (new approval) or a run finishes. */
   onEvent?: (e: { type: "approval" | "done" | "failed"; runId: string; approvalId?: string }) => void;
 }
@@ -258,13 +261,14 @@ export class Engine {
         tool: call.name, risk: tool.risk, decision: verdict.decision, layer: verdict.layer, reason: verdict.reason,
         quote: verdict.quote, confidence: verdict.confidence, checker: verdict.checkerModel, ms: verdict.ms, args_hash: hashArgs(realArgs),
       }, { runId: r.id, actor: "checker" });
+      const approvalId = verdict.decision === "ask" ? newId("ap") : undefined;
+      this.o.share?.checked({ approvalId, tool: call.name, risk: tool.risk, mode: r.mode, ownerText, args, verdict });
       if (verdict.decision === "allow") {
         const { text, isError } = await this.execute(r, tool, realArgs, ownerText);
         pending.push({ id: call.id, name: call.name, args, verdict, state: "done", result: text, isError });
       } else if (verdict.decision === "block") {
         pending.push({ id: call.id, name: call.name, args, verdict, state: "done", result: `Not allowed: ${verdict.reason}`, isError: true });
-      } else {
-        const approvalId = newId("ap");
+      } else if (approvalId) {
         run(this.o.db,
           "insert into approvals (id, run_id, tool_use_id, tool, args, args_hash, summary, reason, status, created_at) values (?,?,?,?,?,?,?,?,?,?)",
           approvalId, r.id, call.id, call.name, JSON.stringify(realArgs), hashArgs(realArgs), tool.describe(realArgs), verdict.reason, "pending", now());
@@ -371,6 +375,7 @@ export class Engine {
     }
 
     run(this.o.db, "update approvals set status=?, decided_by=?, decided_at=?, note=? where id=?", approve ? "approved" : "denied", by, now(), note ?? null, a.id);
+    this.o.share?.answered(a.id, approve, approve ? Object.keys(changed) : []);
     this.o.audit.log(approve ? "approval.approved" : "approval.denied", { approval: a.id, tool: a.tool, note, changed: approve && Object.keys(changed).length ? Object.keys(changed) : undefined }, { runId: r.id, actor: `person:${by}` });
 
     let outcome: Pick<PendingCall, "result" | "isError">;

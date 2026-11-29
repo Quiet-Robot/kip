@@ -46,8 +46,16 @@ pick **Ask Kip** and paste:
 > Work out a quote for sara@example.com: two service calls, one after hours. Draft the email.
 
 Kip looks up the prices, does the math, drafts the email, and then waits for you
-to approve or decline sending it. In the demo, a script plays the part of the AI
-model. Everything else is the real Kip, and nothing leaves your computer.
+to approve or decline sending it. You can also ask about the sample business's
+prices, hours, service area and policies.
+
+Without an API key, a simple script plays the part of the AI, so the demo only
+knows greetings, the sample documents and quotes, and nothing leaves your
+computer. **To try it with Claude,** put `ANTHROPIC_API_KEY=your-key` in the
+`.env` file in your Kip folder (`kip setup` does this for you) and run
+`kip demo` again. The demo then uses Claude Haiku, which is fast and
+inexpensive; set `KIP_DEMO_MODEL` to try another model. Either way, everything
+else is the real Kip, and emails only go to the Outbox.
 
 ## Set it up for your business
 

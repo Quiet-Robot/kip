@@ -5,6 +5,12 @@ All notable changes to Kip are listed here. Kip follows
 
 ## Unreleased
 
+- **The demo uses Claude when you have an API key.** With `ANTHROPIC_API_KEY`
+  in `.env` or the environment, `kip demo` answers with Claude Haiku
+  (`KIP_DEMO_MODEL` to change it). Without a key, the scripted demo now handles
+  greetings and "what can you do", answers questions from a fuller set of
+  sample documents (prices for common jobs, hours, service area, payment,
+  warranty), and says plainly that it's scripted and how to turn on Claude.
 - **Kip Check decides more with code and less with AI.** Before any model is
   asked, every email address and phone number an action goes to must appear
   in your own words or in your saved contacts. A new recipient always waits

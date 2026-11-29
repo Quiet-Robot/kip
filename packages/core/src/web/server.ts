@@ -198,7 +198,8 @@ export function createServer(kip: Kip, opts: ServerOptions) {
       <h1>Hi ${who(c)}.</h1>
       <p class="lead">${pending.length ? `${pending.length} thing${pending.length > 1 ? "s" : ""} waiting for your OK.` : "Nothing is waiting for you."}</p>
       ${!kip.models.has("cloud") && !kip.models.has("local") ? html`<div class="card ask"><b>Kip has no AI model yet.</b> Add your Claude API key to the <span class="mono">.env</span> file as <span class="mono">ANTHROPIC_API_KEY</span>, then restart Kip. You can get a key at console.anthropic.com.</div>` : ""}
-      ${kip.config.demo ? html`<div class="card ask"><b>This is the demo.</b> Kip's answers here are scripted and nothing leaves this computer. Try "Ask Kip" with the suggested request, then approve or decline what it wants to send.</div>` : ""}
+      ${kip.config.demo === "live" ? html`<div class="card ask"><b>This is the demo, using Claude.</b> Kip is answering with your API key, from sample documents for ${business}. Emails it writes go to the Outbox and are never sent. Try "Ask Kip": ask about prices, hours or policies, or ask for a quote.</div>`
+        : kip.config.demo ? html`<div class="card ask"><b>This is the scripted demo.</b> A simple script plays the part of the AI, so it only knows a few things: greetings, questions about the sample price sheet and policies, and quotes. Nothing leaves this computer. <b>To try the real thing,</b> add your Claude API key to the <span class="mono">.env</span> file in your Kip folder as <span class="mono">ANTHROPIC_API_KEY=...</span> and run the demo again.</div>` : ""}
       ${pending.map(approvalCard)}
       <h2>What can Kip do for you?</h2>
       <div class="grid">${kip.engine.jobs.map((j) => html`<a class="job" href="/jobs/${j.id}"><b>${j.name}</b><span>${j.description}</span></a>`)}</div>
@@ -235,7 +236,7 @@ export function createServer(kip: Kip, opts: ServerOptions) {
       <h1>${r.title}</h1>
       <p class="lead"><span class="pill ${r.status}">${STATUS_WORDS[r.status]}</span> · ${[
           r.mode === "background" ? "started automatically" : "asked by a person",
-          kip.config.demo ? "scripted demo answers" : r.input_tokens + r.output_tokens === 0 ? "" : r.route === "local" ? "answered on this machine" : "answered by Claude",
+          kip.config.demo && kip.config.demo !== "live" ? "scripted demo answers" : r.input_tokens + r.output_tokens === 0 ? "" : r.route === "local" ? "answered on this machine" : "answered by Claude",
           r.input_tokens + r.output_tokens ? `${r.input_tokens + r.output_tokens} tokens` : "",
         ].filter(Boolean).join(" · ")}</p>
       ${approvals.filter((a) => a.status === "pending").map(approvalCard)}

@@ -168,6 +168,65 @@ integration.
 `plugins` in `kip.config.json`. Quiet Robot's ready-made jobs (quotes, new
 inquiries, follow-ups) come with Quiet Robot's setup service.
 
+## How Kip compares
+
+People ask how Kip compares with "AI employee" apps and with open source
+automation tools. Here's the short version, from each company's own pages on
+November 29, 2026. Prices change often, so check before you decide.
+
+**Where Kip is different**
+
+* **It asks first from the start.** Sending, changing a record and anything
+  involving money wait for a person, and the Rules page lets you choose how
+  each action is handled. Lindy, n8n and OpenClaw offer approvals too; in Kip
+  they come switched on.
+* **Hidden instructions don't count.** Text in an email, a form or a document
+  can't give Kip permission. Only the people who run the business can.
+* **Private details stay private.** It spots card, bank and Social Security
+  numbers and keeps them away from cloud AI.
+* **It's yours.** Apache 2.0, runs on a computer you own, no fee per person.
+* **A record you can check.** The Activity page shows every step and who
+  approved it, and can tell if that record was changed.
+
+**Where others are ahead**
+
+* **Far more connections.** They link to thousands of apps. Kip has five free
+  plugins, and you can add your own as MCP servers.
+* **More kinds of work.** Phone answering, social media, SEO, websites and
+  meeting notes are not things Kip does.
+* **Ready in a browser today.** Kip needs an install and a Claude API key until
+  hosted Kip is ready.
+* **A track record.** Most of these tools report thousands of customers or
+  users. Kip is new (0.1.0) and still being tested with a live model.
+
+| | Kip | Lindy | Sintra | Marblism | Zapier Agents |
+|---|---|---|---|---|---|
+| What it is | AI helper for a business's routine jobs, asks before anything important | AI assistant for work in Slack, email and iMessage | 12 AI employees for marketing, admin and strategy | AI employees for email, social, SEO, phone, website and legal | AI agents on Zapier's automation platform |
+| Where it runs | Your computer or your own cloud account | Online | Online | Online | Online |
+| Price to start | Free; you pay your AI provider | $29.99/month per user after $50 of free credits | $97/month, or $52/month paid yearly | $24/month paid yearly, $44 monthly | Free for 400 activities/month; Pro $33.33/month paid yearly |
+| Connects to | 5 free plugins plus your own MCP servers | 3,000+ integrations | 1,000+ integrations | Email, calendars, social networks, your website | 9,000+ apps |
+| Open source | Apache 2.0 | No | No | No | No |
+
+| | Kip | n8n | Activepieces | OpenClaw |
+|---|---|---|---|---|
+| What it is | AI helper for a business's routine jobs | Workflow automation with AI agents; you build each workflow | Workflow automation with AI agents; you build each flow | Personal AI assistant you message from chat apps |
+| License | Apache 2.0 | Sustainable Use License (fair-code, not open source by n8n's own description) | MIT core; some business features need a paid license | MIT |
+| Run it yourself | Yes, free | Yes, free (Community Edition) | Yes | Yes |
+| Hosted for you | Coming soon | From €20/month paid yearly | Free plan; $20/month flat for up to 5 people | None |
+
+Sources: [Lindy](https://www.lindy.ai/pricing),
+[Sintra](https://sintra.ai/pricing),
+[Marblism](https://www.marblism.com/pricing),
+[Zapier](https://zapier.com/pricing),
+[n8n pricing](https://n8n.io/pricing/) and
+[license](https://docs.n8n.io/sustainable-use-license/),
+[Activepieces pricing](https://www.activepieces.com/pricing) and
+[license](https://www.activepieces.com/docs/about/license),
+[OpenClaw](https://openclaw.ai/) and its
+[approvals](https://docs.openclaw.ai/tools/exec-approvals). Product names
+belong to their owners; Quiet Robot isn't affiliated with any of them. Spot
+something out of date? [Open an issue](https://github.com/Quiet-Robot/kip/issues).
+
 ## If something goes wrong
 
 | You see | Do this |

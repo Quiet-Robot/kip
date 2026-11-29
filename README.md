@@ -81,11 +81,22 @@ All of these go in `.env`. Restart Kip after changing it.
 | Keep sensitive work on your own computer | `KIP_LOCAL_MODEL_URL=` and `KIP_LOCAL_MODEL=` for any model server that speaks the Anthropic Messages API (for example Ollama or vLLM) |
 | Let Kip use the JSON API | `KIP_API_TOKEN=` (any long random text) |
 | Let other computers on your network reach Kip | `HOST=0.0.0.0` (only on a network you trust) |
+| Sign people in through your own sign-in gateway instead of the office password | `KIP_GATEWAY_SECRET=` (32+ random characters, shared only with the gateway) |
 
 Without Sandboxes, Kip still does arithmetic with its built-in calculator; it
 just can't run programs. Developers can set `KIP_ALLOW_UNSAFE_LOCAL_EXEC=1` to
 run code directly on their own machine with no isolation. Never do that with
 real business data.
+
+**Sign-in gateway.** With `KIP_GATEWAY_SECRET` set, a gateway in front of Kip
+can sign people in by adding three headers to each request it forwards:
+`x-kip-gateway-user` (the person's name, base64url), `x-kip-gateway-ts`
+(milliseconds since 1970) and `x-kip-gateway-sig`, an HMAC-SHA256 with the
+secret over `user.ts.METHOD.path` (path includes the query string; see
+`gatewaySignature` in `packages/core`). Requests older than 60 seconds are
+refused. The office password keeps working. Put Kip where only the gateway can
+reach it if you can; if not, use HTTPS between them. Without the setting, these
+headers are ignored.
 
 **Email.** The open version doesn't connect to a mail server yet. When you
 approve an email, Kip puts it in the **Outbox**, ready to copy into your own

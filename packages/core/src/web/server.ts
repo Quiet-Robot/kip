@@ -19,6 +19,25 @@ export interface ServerOptions {
   secret?: string;
   /** Bearer token for the JSON API. Optional. */
   apiToken?: string;
+  /**
+   * Lets a sign-in gateway in front of Kip sign people in (KIP_GATEWAY_SECRET).
+   * Optional, at least 32 characters. See verifyGatewaySignIn.
+   */
+  gatewaySecret?: string;
+}
+
+/** How long a gateway-signed request stays valid. */
+export const GATEWAY_MAX_AGE_MS = 60_000;
+
+/**
+ * The signature a sign-in gateway sends with each request it forwards to Kip:
+ * HMAC-SHA256 over "user.ts.METHOD.path", where user is the person's name in
+ * base64url, ts is milliseconds since 1970, and path includes the query string.
+ * Signing the method and path means a copied signature only replays that one
+ * request, for at most a minute.
+ */
+export function gatewaySignature(secret: string, user64: string, ts: string, method: string, path: string) {
+  return createHmac("sha256", secret).update(`${user64}.${ts}.${method.toUpperCase()}.${path}`).digest("base64url");
 }
 
 const STATUS_WORDS: Record<string, string> = {
@@ -31,6 +50,9 @@ function sign(secret: string, value: string) {
 const safeEq = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
 export function createServer(kip: Kip, opts: ServerOptions) {
+  if (opts.gatewaySecret !== undefined && opts.gatewaySecret.length < 32) {
+    throw new Error("KIP_GATEWAY_SECRET must be at least 32 characters.");
+  }
   const app = new Hono();
   const secret = opts.secret ?? createHmac("sha256", "kip-session").update(opts.password).digest("hex");
   const business = kip.config.business.name;
@@ -46,7 +68,7 @@ export function createServer(kip: Kip, opts: ServerOptions) {
   const failures = new Map<string, { count: number; until: number }>();
   const addressOf = (c: Context) => { try { return getConnInfo(c).remote.address ?? "local"; } catch { return "local"; } };
 
-  const who = (c: Context): string | null => {
+  const fromCookie = (c: Context): string | null => {
     const v = getCookie(c, "kip_session");
     if (!v) return null;
     const [name64, exp, sig] = v.split(".");
@@ -54,6 +76,27 @@ export function createServer(kip: Kip, opts: ServerOptions) {
     if (!safeEq(sign(secret, `${name64}.${exp}`), sig)) return null;
     return Buffer.from(name64, "base64url").toString("utf8");
   };
+  // A gateway sign-in is recorded once an hour per person, not on every page.
+  const gatewaySeen = new Map<string, number>();
+  const fromGateway = (c: Context): string | null => {
+    if (!opts.gatewaySecret) return null; // headers are ignored unless a secret is set
+    const user64 = c.req.header("x-kip-gateway-user");
+    const ts = c.req.header("x-kip-gateway-ts");
+    const sig = c.req.header("x-kip-gateway-sig");
+    if (!user64 || !ts || !sig || !/^\d{1,16}$/.test(ts)) return null;
+    if (Math.abs(Date.now() - Number(ts)) > GATEWAY_MAX_AGE_MS) return null;
+    const url = new URL(c.req.url);
+    if (!safeEq(gatewaySignature(opts.gatewaySecret, user64, ts, c.req.method, url.pathname + url.search), sig)) return null;
+    const name = Buffer.from(user64, "base64url").toString("utf8").trim().slice(0, 60);
+    if (!name) return null;
+    const last = gatewaySeen.get(name) ?? 0;
+    if (Date.now() - last > 3_600_000) {
+      gatewaySeen.set(name, Date.now());
+      kip.audit.log("person.signed_in", { via: "gateway" }, { actor: `person:${name}` });
+    }
+    return name;
+  };
+  const who = (c: Context): string | null => fromCookie(c) ?? fromGateway(c);
   const waiting = () => one<{ n: number }>(kip.db, "select count(*) as n from approvals where status = 'pending'")!.n;
   const render = (c: Context, title: string, active: string, body: Html, refresh?: number, status: 200 | 409 = 200) =>
     c.html(page({ title, active, user: who(c) ?? undefined, waiting: waiting(), refresh, business }, body), status);
@@ -80,6 +123,14 @@ export function createServer(kip: Kip, opts: ServerOptions) {
     const body = (await c.req.json().catch(() => ({}))) as { input?: Record<string, string>; wait?: boolean };
     const r = await kip.engine.start({ jobId: c.req.param("id"), input: body.input ?? {}, actor: "api", wait: !!body.wait });
     return c.json(publicRun(r));
+  });
+  // Runs changed since a time (ISO 8601), oldest first, for usage reports.
+  app.get("/api/runs", (c) => {
+    const since = c.req.query("since") ?? "";
+    if (since && Number.isNaN(Date.parse(since))) return c.json({ error: "since must be an ISO 8601 time" }, 400);
+    const limit = Math.min(Math.max(Number(c.req.query("limit")) || 500, 1), 1000);
+    const rows = all<RunRow>(kip.db, "select * from runs where updated_at > ? order by updated_at limit ?", since ? new Date(since).toISOString() : "", limit);
+    return c.json(rows.map((r) => ({ id: r.id, job: r.job, status: r.status, route: r.route, mode: r.mode, tokens: { input: r.input_tokens, output: r.output_tokens }, created_at: r.created_at, updated_at: r.updated_at })));
   });
   app.get("/api/runs/:id", (c) => {
     const r = kip.engine.getRun(c.req.param("id"));

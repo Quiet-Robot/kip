@@ -43,6 +43,7 @@ page as "log altered at entry N".
 |---|---|
 | `engine.ts` | The persisted loop. Saves the conversation after every step, so a run can wait hours for an OK and survive a restart. Holds tool calls per turn until every one has an answer, then sends all results back in one message. |
 | `checker.ts` | Kip Check: fixed rules, then the grounding check (every recipient must be named by the owner or be a saved contact), then the isolated decision model with the quote check. The decision model is small and fast (`deciderModel`, default `claude-haiku-5-5`, forced to answer through one strict `decide` call with thinking off); an unsure answer goes to the main model once, then to a person. |
+| `sharing.ts` | Optional, off by default: queues each Kip Check decision with what the person did, replaces personal data first, and sends batches to Quiet Robot's write-only collection address (`KIP_SHARE_URL`, `KIP_SHARE_TOKEN`; docs/SHARING.md). |
 | `datarules.ts` | Per-client private data rules: `keep_local`, `redact` or `block`, plus whether each kind may leave the business. Pattern based on purpose: predictable and testable. |
 | `models.ts` | Cloud (Claude, default `claude-opus-5-5`, server-side fallbacks on) and local (any server that speaks the Anthropic Messages API: vLLM, Ollama, llama.cpp, LM Studio). |
 | `sandbox.ts` | Runs code in Quiet Robot Sandboxes: one sandbox per step, no internet, destroyed after. `local-dev` runs code on the host and is off unless a developer turns it on. |

@@ -128,6 +128,7 @@ All of these go in `.env` in your Kip folder (`kip folder` prints where it is). 
 | Let other computers on your network reach Kip | `HOST=0.0.0.0` (only on a network you trust) |
 | Run Kip on a server behind HTTPS | `KIP_HTTPS=1`. See [Run Kip on your own cloud server](docs/CLOUD.md) |
 | Sign people in through your own sign-in gateway instead of the office password | `KIP_GATEWAY_SECRET=` (32+ random characters, shared only with the gateway) |
+| Share Kip Check decisions with Quiet Robot, with personal data removed first, to help train a better decision model (off by default) | `KIP_SHARE_URL=` and `KIP_SHARE_TOKEN=`. See [docs/SHARING.md](docs/SHARING.md) |
 
 Without Sandboxes, Kip still does arithmetic with its built-in calculator; it
 just can't run programs. Developers can set `KIP_ALLOW_UNSAFE_LOCAL_EXEC=1` to

@@ -96,7 +96,10 @@ secret over `user.ts.METHOD.path` (path includes the query string; see
 `gatewaySignature` in `packages/core`). Requests older than 60 seconds are
 refused. The office password keeps working. Put Kip where only the gateway can
 reach it if you can; if not, use HTTPS between them. Without the setting, these
-headers are ignored.
+headers are ignored. Kip refuses form posts whose `Origin` names another host,
+and behind a gateway it sees the gateway's address, not the public one: the
+gateway must check that form posts come from its own site, then either pass the
+public `Host` through unchanged or drop the `Origin` header.
 
 **Email.** The open version doesn't connect to a mail server yet. When you
 approve an email, Kip puts it in the **Outbox**, ready to copy into your own

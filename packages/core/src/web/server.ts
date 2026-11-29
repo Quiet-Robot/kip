@@ -11,6 +11,16 @@ import type { Kip } from "../app.ts";
 import { all, one, run as exec, now } from "../db.ts";
 import type { RunRow } from "../engine.ts";
 import { html, page, type Html } from "./html.ts";
+import { TOOL_MODES, type ToolMode } from "../checker.ts";
+import { clip as clipText, type Risk } from "../tools/types.ts";
+
+const AUTO_KINDS: Risk[] = ["read", "draft", "compute"];
+const PLAIN_ACTIONS: Record<string, string> = {
+  search_documents: "Search your documents", read_document: "Read one of your documents", find_contacts: "Look up contacts",
+  save_contact: "Add or update a contact", draft_email: "Write an email draft", send_email: "Send an email",
+  run_code: "Run a program in a sandbox", calculate: "Do the math", remember: "Remember something you said",
+};
+const KIND_WORDS: Record<Risk, string> = { read: "Looks something up", draft: "Drafts", compute: "Calculates", change: "Changes records", outside: "Contacts someone outside", money: "Money" };
 
 export interface ServerOptions {
   /** Shared office password for the web app. Required. */
@@ -254,18 +264,37 @@ export function createServer(kip: Kip, opts: ServerOptions) {
   app.get("/rules", (c) => {
     const p = kip.checker.policy;
     const word = { keep_local: "stays on this machine", redact: "hidden from cloud AI", block: "Kip refuses to work with it" } as const;
-    return render(c, "Rules", "/rules", html`<h1>Rules</h1><p class="lead">How Kip treats private data and which actions need a person. Quiet Robot sets these up with you.</p>
+    return render(c, "Rules", "/rules", html`<h1>Rules</h1><p class="lead">How Kip treats private data and which actions need a person.</p>
       <h2>Private data</h2><table><tr><th>Kind of data</th><th>What happens</th><th>May leave the business?</th></tr>
       ${kip.rules.rules.map((r) => html`<tr><td>${r.label}</td><td>${word[r.action]}</td><td>${r.mayLeave ? "yes" : "no"}</td></tr>`)}</table>
       <h2>Actions</h2><div class="card"><ul>
-        <li>Looking things up, drafting, and calculations in a sandbox run on their own.</li>
+        <li>Looking things up, drafting and calculations run on their own.</li>
         <li>Changing records and contacting anyone outside are checked against what you asked for. If your words don't clearly cover it, Kip asks.</li>
-        <li>Anything involving money always asks.</li>
+        <li>Anything involving money always asks, and private data the rules above keep inside never leaves.</li>
         <li>Scheduled work ${p.backgroundMaySend ? "may send messages your standing instruction covers" : "may read and draft, but sending always asks"}.</li>
-        ${p.alwaysAsk.length ? html`<li>Always ask before: ${p.alwaysAsk.join(", ")}</li>` : ""}
-        ${p.blocked.length ? html`<li>Turned off: ${p.blocked.join(", ")}</li>` : ""}
       </ul>${p.ownerRules.length ? html`<b>Your own rules</b><ul>${p.ownerRules.map((r) => html`<li>${r}</li>`)}</ul>` : ""}</div>
-      <h2>Tools Kip can use</h2><table><tr><th>Tool</th><th>From</th><th>Kind</th></tr>${kip.engine.tools.map((t) => html`<tr><td class="mono">${t.spec.name}</td><td>${t.source}</td><td>${t.risk}</td></tr>`)}</table>`);
+      <h2>What each action does</h2>
+      <p class="lead">Pick, for each thing Kip can do, whether Kip Check decides, a person approves it every time, or it's turned off. Changes apply to the next step Kip takes and are recorded in Activity.</p>
+      ${c.req.query("saved") ? html`<p class="pill done">Saved</p>` : ""}
+      <form method="post" action="/rules/actions"><table><tr><th>Action</th><th>Kind</th><th>Who decides</th></tr>
+      ${kip.engine.tools.map((t) => {
+        const mode = kip.checker.modeOf(t.spec.name);
+        const opts: [ToolMode, string][] = t.risk === "money" ? [["ask", "Always ask (money)"], ["off", "Off"]] : [["decide", AUTO_KINDS.includes(t.risk) ? "Runs on its own" : "Kip Check decides"], ["ask", "Always ask"], ["off", "Off"]];
+        const current = t.risk === "money" && mode === "decide" ? "ask" : mode;
+        return html`<tr><td>${PLAIN_ACTIONS[t.spec.name] ?? clipText(t.spec.description, 90)}<br><small class="mono">${t.spec.name}</small></td><td>${KIND_WORDS[t.risk] ?? t.risk}</td>
+          <td><select style="min-width:12em" name="mode_${t.spec.name}" aria-label="Who decides for ${t.spec.name}">${opts.map(([v, label]) => html`<option value="${v}" ${v === current ? "selected" : ""}>${label}</option>`)}</select></td></tr>`;
+      })}</table><p><button class="btn go" type="submit">Save</button></p></form>`);
+  });
+  app.post("/rules/actions", async (c) => {
+    const b = await c.req.parseBody();
+    const by = who(c)!;
+    for (const t of kip.engine.tools) {
+      const v = b[`mode_${t.spec.name}`];
+      if (typeof v !== "string" || !(TOOL_MODES as string[]).includes(v)) continue;
+      if (t.risk === "money" && v === "decide") continue; // money always asks
+      kip.setToolMode(t.spec.name, v as ToolMode, by);
+    }
+    return c.redirect("/rules?saved=1");
   });
   app.get("/activity", (c) => {
     const v = kip.audit.verify();

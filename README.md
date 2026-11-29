@@ -61,11 +61,14 @@ to change them.
 * **It asks first.** Every action goes through *Kip Check*. Looking things up,
   doing math and drafting happen on their own. Sending, changing records, or
   anything you didn't clearly ask for waits on the **Needs your OK** page.
-  Anything involving money always asks.
+  Anything involving money always asks. On the **Rules** page you choose, for
+  each action, whether Kip Check decides, a person approves it every time, or
+  it's turned off. You can also edit an email on the **Needs your OK** page
+  before approving it.
 * **Your private data stays private.** Kip recognizes Social Security numbers,
   card numbers, bank details, passwords and health record numbers. It hides
   them from cloud AI, keeps some on your own machine only, and won't let them
-  leave the business. You can change these rules in `kip.config.json`.
+  leave the business. You can change the data rules in `kip.config.json`.
 * **It can't be talked into things.** Text hidden in an email, a web form or a
   document can't give Kip permission. Only the people who run the business can.
 * **Everything is on the record.** The **Activity** page shows every step and

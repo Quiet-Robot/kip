@@ -3,7 +3,7 @@
 export { createKip, loadConfig, type Kip, type KipConfig } from "./app.ts";
 export { createServer, type ServerOptions } from "./web/server.ts";
 export { Engine, type RunRow, type RunStatus } from "./engine.ts";
-export { Checker, DEFAULT_POLICY, quoteIsGenuine, type Policy, type Verdict } from "./checker.ts";
+export { Checker, DEFAULT_POLICY, quoteIsGenuine, TOOL_MODES, type ToolMode, type Policy, type Verdict } from "./checker.ts";
 export { DataRules, DEFAULT_RULES, type DataRule } from "./datarules.ts";
 export { Audit } from "./audit.ts";
 export { Models, type ModelConfig, type Route } from "./models.ts";

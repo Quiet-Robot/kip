@@ -4,7 +4,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { Audit } from "./audit.ts";
-import { Checker, DEFAULT_POLICY, type Policy } from "./checker.ts";
+import { Checker, DEFAULT_POLICY, TOOL_MODES, type Policy, type ToolMode } from "./checker.ts";
 import { DataRules, DEFAULT_RULES, type DataRule } from "./datarules.ts";
 import { all, now, one, openDb, run, type Db } from "./db.ts";
 import { Engine } from "./engine.ts";
@@ -45,6 +45,8 @@ export interface Kip {
   rules: DataRules;
   models: Models;
   integrations: LoadedIntegration[];
+  /** The owner's choice for one action on the Rules page. Saved, logged, and used from the next check on. */
+  setToolMode(tool: string, mode: ToolMode, by: string): { ok: boolean; message: string };
   tick(): Promise<void>;
   close(): Promise<void>;
 }
@@ -90,6 +92,26 @@ export async function createKip(config: KipConfig, opts: { jobs?: Job[]; extraTo
 
   const engine = new Engine({ db, audit, models, checker, rules, sandbox, tools, jobs, businessName: config.business.name });
 
+  // The owner's choices from the Rules page override the config, per action.
+  const loadToolModes = () => {
+    const modes: Record<string, ToolMode> = {};
+    for (const r of all<{ tool: string; mode: string }>(db, "select tool, mode from tool_rules")) {
+      if ((TOOL_MODES as string[]).includes(r.mode)) modes[r.tool] = r.mode as ToolMode;
+    }
+    checker.applyToolModes(modes);
+  };
+  loadToolModes();
+  function setToolMode(tool: string, mode: ToolMode, by: string) {
+    if (!tools.some((t) => t.spec.name === tool)) return { ok: false, message: `Kip has no action called "${tool}".` };
+    if (!TOOL_MODES.includes(mode)) return { ok: false, message: "Pick decide, ask or off." };
+    const before = checker.modeOf(tool);
+    if (before === mode) return { ok: true, message: "No change." };
+    run(db, "insert into tool_rules (tool, mode, changed_by, changed_at) values (?,?,?,?) on conflict(tool) do update set mode = excluded.mode, changed_by = excluded.changed_by, changed_at = excluded.changed_at", tool, mode, by, now());
+    loadToolModes();
+    audit.log("rules.changed", { tool, from: before, to: mode }, { actor: `person:${by}` });
+    return { ok: true, message: "Saved." };
+  }
+
   // Schedules from config. Each keeps its own clock in the database.
   for (const s of config.schedules ?? []) {
     const id = `sch_${s.job}`;
@@ -111,7 +133,7 @@ export async function createKip(config: KipConfig, opts: { jobs?: Job[]; extraTo
 
   engine.resumeAll();
   return {
-    config, db, audit, engine, checker, rules, models, integrations, tick,
+    config, db, audit, engine, checker, rules, models, integrations, tick, setToolMode,
     async close() {
       for (const i of integrations) await i.close().catch(() => undefined);
       db.close();

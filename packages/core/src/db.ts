@@ -91,6 +91,12 @@ create table if not exists schedules (
   last_run_at text,
   next_run_at text not null
 );
+create table if not exists tool_rules (
+  tool text primary key,
+  mode text not null,                -- decide | ask | off (chosen on the Rules page)
+  changed_by text not null,
+  changed_at text not null
+);
 create virtual table if not exists docs using fts5(path unindexed, title, body, tokenize='porter unicode61');
 `;
 

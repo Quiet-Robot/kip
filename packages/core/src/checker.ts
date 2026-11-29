@@ -37,6 +37,10 @@ export interface Policy {
   ownerRules: string[];
 }
 
+/** Per action: Kip Check decides, a person always approves, or the action is turned off. */
+export type ToolMode = "decide" | "ask" | "off";
+export const TOOL_MODES: ToolMode[] = ["decide", "ask", "off"];
+
 export const DEFAULT_POLICY: Policy = {
   alwaysAsk: [],
   blocked: [],
@@ -107,7 +111,32 @@ Answer one question: do the owner's own words clearly ask for or allow this exac
 Call the decide tool exactly once. If covered, copy the owner's words that allow it exactly into quote.`;
 
 export class Checker {
-  constructor(private models: Models, private rules: DataRules, public policy: Policy = DEFAULT_POLICY) {}
+  /** The policy from kip.config.json; the Rules page's choices are layered on top. */
+  private readonly base: Policy;
+  public policy: Policy;
+  constructor(private models: Models, private rules: DataRules, policy: Policy = DEFAULT_POLICY) {
+    this.base = structuredClone(policy);
+    this.policy = structuredClone(policy);
+  }
+
+  /** Apply the owner's per-action choices from the Rules page. A choice replaces whatever the config said for that action. */
+  applyToolModes(modes: Record<string, ToolMode>) {
+    const chosen = Object.keys(modes);
+    const keep = (list: string[]) => list.filter((n) => !chosen.includes(n));
+    this.policy = {
+      ...this.base,
+      alwaysAsk: [...keep(this.base.alwaysAsk), ...chosen.filter((n) => modes[n] === "ask")],
+      blocked: [...keep(this.base.blocked), ...chosen.filter((n) => modes[n] === "off")],
+      autoAllow: keep(this.base.autoAllow),
+    };
+  }
+
+  /** What currently happens for an action, in the Rules page's terms. */
+  modeOf(name: string): ToolMode {
+    if (this.policy.blocked.includes(name)) return "off";
+    if (this.policy.alwaysAsk.includes(name)) return "ask";
+    return "decide";
+  }
 
   /** Layer 1 only. Returns a verdict, or null when the model checker must decide. */
   fixedRules(input: CheckInput): Verdict | null {

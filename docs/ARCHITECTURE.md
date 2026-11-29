@@ -41,11 +41,14 @@ page as "log altered at entry N".
 
 | File | What it does |
 |---|---|
-| `engine.ts` | The persisted loop. Saves the conversation after every step, so a run can wait hours for an OK and survive a restart. Holds tool calls per turn until every one has an answer, then sends all results back in one message. |
-| `checker.ts` | Kip Check: fixed rules, then the grounding check (every recipient must be named by the owner or be a saved contact), then the isolated decision model with the quote check. The decision model is small and fast (`deciderModel`, default `claude-haiku-5-5`, forced to answer through one strict `decide` call with thinking off); an unsure answer goes to the main model once, then to a person. |
+| `engine.ts` | The persisted loop. Saves the conversation after every step, so a run can wait hours for an OK and survive a restart. Checks all tool calls of a turn at the same time, runs the allowed ones in order, and holds the turn until every call has an answer, then sends all results back in one message. |
+| `checker.ts` | Kip Check: fixed rules and the owner's logic rules, then the grounding check (every recipient must be named by the owner or be a saved contact), then the isolated decision model with the quote check. The decision model is small and fast (`deciderModel`, default `claude-haiku-5-5`, forced to answer through one strict `decide` call with thinking off); an unsure answer goes to the main model once, then to a person. |
+| `logic.ts` | The owner's logic rules: tests combined with all/any/not in three values (yes, no, can't tell), validated at startup. Block and ask rules run after the first fixed rules, allow rules after the grounding check; "can't tell" never allows (docs/RULES.md). |
+| `decide.ts` | Kip Decide: multiple-choice questions from the owner's own code (`POST /api/decide`), answered by the decider model through a forced tool whose answer is an enum, with the same ladder and data rules. Up to 20 at once, in parallel. |
+| `calibration.ts` | Compares a model's stated confidence with how often it was right (buckets, calibration error, Brier score, safe threshold). Used by `npm run eval:decide`. |
 | `sharing.ts` | Optional, off by default: queues each Kip Check decision with what the person did, replaces personal data first, and sends batches to Quiet Robot's write-only collection address (`KIP_SHARE_URL`, `KIP_SHARE_TOKEN`; docs/SHARING.md). |
 | `datarules.ts` | Per-client private data rules: `keep_local`, `redact` or `block`, plus whether each kind may leave the business. Pattern based on purpose: predictable and testable. |
-| `models.ts` | Cloud (Claude, default `claude-opus-5-5`, server-side fallbacks on) and local (any server that speaks the Anthropic Messages API: vLLM, Ollama, llama.cpp, LM Studio). |
+| `models.ts` | Cloud (Claude, default `claude-haiku-5-5`; server-side fallbacks on for Sonnet and Opus) and local (any server that speaks the Anthropic Messages API: vLLM, Ollama, llama.cpp, LM Studio). |
 | `sandbox.ts` | Runs code in Quiet Robot Sandboxes: one sandbox per step, no internet, destroyed after. `local-dev` runs code on the host and is off unless a developer turns it on. |
 | `tools/builtin.ts` | Documents search (SQLite full-text), contacts, email drafts and sending, code in a sandbox, notes. |
 | `integrations.ts` | Loads MCP servers from config, including the free plugins in `packages/plugins` (`"use"`). Each tool gets a risk level and a plain-language label. |

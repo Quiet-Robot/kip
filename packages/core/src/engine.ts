@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import type Anthropic from "@anthropic-ai/sdk";
 import { all, newId, now, one, run, type Db } from "./db.ts";
 import type { Audit } from "./audit.ts";
-import type { Checker, Verdict } from "./checker.ts";
+import type { Checker, CheckInput, Verdict } from "./checker.ts";
 import { DataRules } from "./datarules.ts";
 import type { Models, Route } from "./models.ts";
 import type { SandboxRunner } from "./sandbox.ts";
@@ -248,15 +248,21 @@ export class Engine {
     const ownerText = JSON.parse(r.owner_text) as string[];
     const redactions = JSON.parse(r.redactions) as Record<string, string>;
     const pending: PendingCall[] = [];
-    for (const call of calls) {
+    // Every action of the turn is checked at once, so several actions cost
+    // about as long as the slowest one. They still run one by one, in order.
+    const checked = await Promise.all(calls.map(async (call) => {
       const args = (call.input ?? {}) as Record<string, unknown>;
       const tool = tools.find((t) => t.spec.name === call.name);
-      if (!tool) {
+      if (!tool) return { call, args, tool, realArgs: args, verdict: null };
+      const realArgs = DataRules.restore(args, redactions) as Record<string, unknown>;
+      const verdict = await this.o.checker.check({ tool, args, realArgs, mode: r.mode, ownerText, route: r.route, cloudAllowed: r.route === "cloud" });
+      return { call, args, tool, realArgs, verdict };
+    }));
+    for (const { call, args, tool, realArgs, verdict } of checked) {
+      if (!tool || !verdict) {
         pending.push({ id: call.id, name: call.name, args, verdict: { decision: "block", layer: "rules", reason: "No such tool for this job." }, state: "done", result: `There is no tool called ${call.name} for this job.`, isError: true });
         continue;
       }
-      const realArgs = DataRules.restore(args, redactions) as Record<string, unknown>;
-      const verdict = await this.o.checker.check({ tool, args, realArgs, mode: r.mode, ownerText, route: r.route, cloudAllowed: r.route === "cloud" });
       this.o.audit.log("check", {
         tool: call.name, risk: tool.risk, decision: verdict.decision, layer: verdict.layer, reason: verdict.reason,
         quote: verdict.quote, confidence: verdict.confidence, checker: verdict.checkerModel, ms: verdict.ms, args_hash: hashArgs(realArgs),
@@ -370,8 +376,12 @@ export class Engine {
       finalArgs[group] = { ...(finalArgs[group] as Record<string, unknown>), [field]: v };
     }
     if (approve && tool && Object.keys(changed).length) {
-      const verdict = this.o.checker.fixedRules({ tool, args: finalArgs, realArgs: finalArgs, mode: r.mode, ownerText: [], route: r.route, cloudAllowed: false });
-      if (verdict?.decision === "block") return { ok: false, message: `Not sent: ${verdict.reason}` };
+      const edited: CheckInput = { tool, args: finalArgs, realArgs: finalArgs, mode: r.mode, ownerText: [], route: r.route, cloudAllowed: false };
+      // The edited action must still pass the fixed rules and the owner's refuse rules.
+      const verdict = this.o.checker.fixedRules(edited);
+      const logic = this.o.checker.logicGuard({ ...edited, ownerText: JSON.parse(r.owner_text) as string[] });
+      const refused = verdict?.decision === "block" ? verdict : logic?.decision === "block" ? logic : null;
+      if (refused) return { ok: false, message: `Not sent: ${refused.reason}` };
     }
 
     run(this.o.db, "update approvals set status=?, decided_by=?, decided_at=?, note=? where id=?", approve ? "approved" : "denied", by, now(), note ?? null, a.id);
@@ -400,6 +410,33 @@ export class Engine {
     Object.assign(entry, { state: "done", ...outcome });
     if (this.settleSaved(fresh.id, current)) this.advance(fresh.id).catch(() => undefined);
     return { ok: true, message: approve ? "Approved and done." : "Declined." };
+  }
+
+  /**
+   * A person approves an email draft Kip wrote, straight from the work page or
+   * the Outbox, optionally changing it first. This is the same as approving a
+   * held send: it runs the send step as that person, and still has to pass
+   * the fixed rules, so a draft can't send private data out.
+   */
+  async sendDraft(outboxId: string, by: string, changes: { to?: string; subject?: string; body?: string } = {}): Promise<{ ok: boolean; message: string }> {
+    const o = one<{ id: string; run_id: string | null; kind: string; to_addr: string | null; subject: string | null; body: string; status: string }>(this.o.db, "select * from outbox where id = ?", outboxId);
+    if (!o) return { ok: false, message: "No such draft." };
+    if (o.kind !== "email") return { ok: false, message: "Only email drafts can be sent from here." };
+    if (o.status !== "draft") return { ok: false, message: "This draft was already approved." };
+    const r = o.run_id ? this.getRun(o.run_id) : null;
+    if (!r) return { ok: false, message: "The work this draft came from is gone." };
+    const job = this.job(r.job);
+    const tool = job ? this.toolsFor(job).find((t) => t.spec.name === "send_email") : undefined;
+    if (!tool) return { ok: false, message: "Sending email isn't available here." };
+    const pick = (v: string | undefined, before: string | null) => (typeof v === "string" ? v.replace(/\r\n/g, "\n").trim() : before ?? "");
+    const args = { to: pick(changes.to, o.to_addr), subject: pick(changes.subject, o.subject), body: pick(changes.body, o.body), draft_id: o.id };
+    if (!args.to || !args.subject || !args.body) return { ok: false, message: "An email needs a recipient, a subject and a message." };
+    const verdict = this.o.checker.fixedRules({ tool, args, realArgs: args, mode: r.mode, ownerText: [], route: r.route, cloudAllowed: false });
+    if (verdict?.decision === "block") return { ok: false, message: `Not sent: ${verdict.reason}` };
+    const changed = (["to", "subject", "body"] as const).filter((k) => args[k] !== ((k === "to" ? o.to_addr : o[k]) ?? ""));
+    this.o.audit.log("outbox.approved", { id: o.id, changed: changed.length ? changed : undefined }, { runId: r.id, actor: `person:${by}` });
+    const res = await this.execute(r, tool, args, JSON.parse(r.owner_text), by);
+    return { ok: !res.isError, message: res.text };
   }
 
   private settleSaved(id: string, pending: PendingCall[]) {

@@ -93,6 +93,12 @@ to change them.
   each action, whether Kip Check decides, a person approves it every time, or
   it's turned off. You can also edit an email on the **Needs your OK** page
   before approving it.
+* **You can add your own rules.** Write if-then rules in `kip.config.json`
+  ("refuse invoice lines over $2,000", "let Kip update this week's schedule") and
+  Kip works them out exactly, without AI, before anything else is asked. A
+  rule that can't tell from an action never lets it through. Your own code can
+  also ask Kip's decision engine multiple-choice questions through the API.
+  See [docs/RULES.md](docs/RULES.md).
 * **Your private data stays private.** Kip recognizes Social Security numbers,
   card numbers, bank details, passwords and health record numbers. It hides
   them from cloud AI, keeps some on your own machine only, and won't let them
@@ -249,6 +255,7 @@ npm run dev  # restarts when you change code
 | `packages/plugins` | The free plugins: spreadsheets, documents, invoices, email, calendar |
 | `apps/kip` | The Kip server, `npm run setup` and `npm run demo` |
 | `docs/ARCHITECTURE.md` | How it works |
+| `docs/RULES.md` | Logic rules and Kip Decide |
 
 A Dockerfile is included but is experimental; see the comments at its top.
 Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). To report

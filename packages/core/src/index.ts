@@ -12,5 +12,8 @@ export { askKip, toolAllowed, type Job, type JobInput } from "./jobs.ts";
 export { builtinTools, indexFolder, addDocument, type Mailer } from "./tools/builtin.ts";
 export { defineTool, str, clip, type Tool, type Risk, type ToolContext } from "./tools/types.ts";
 export { loadIntegration, type IntegrationConfig } from "./integrations.ts";
+export { and, or, not, evaluate, guard, allows, describe as describeLogic, describeRule, validateRules, toNumber, RuleError, type Truth, type Expr, type LogicRule, type Facts } from "./logic.ts";
+export { Decider, DecideError, validateQuestion, DECIDE_LIMITS, type Question, type Answer } from "./decide.ts";
+export { calibrate, pCovered, type Calibration, type CalibrationPoint } from "./calibration.ts";
 export { DecisionShare, Scrubber, shareFromEnv, type DecisionRecord, type ShareConfig, type ShareOutcome } from "./sharing.ts";
 export { all, one, run, now, newId, openDb, type Db } from "./db.ts";

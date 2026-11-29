@@ -64,7 +64,7 @@ try { chmodSync(".env", 0o600); } catch { /* not supported on this system */ }
 // ---- kip.config.json: everything that isn't secret ----
 const config = cfg ?? {
   dataDir: "./data",
-  models: { cloud: { model: "claude-opus-5-5", deciderModel: "claude-haiku-5-5", effort: "high", checkerEffort: "medium" } },
+  models: { cloud: { model: "claude-haiku-5-5", deciderModel: "claude-haiku-5-5", effort: "high", checkerEffort: "medium" } },
   policy: { ownerRules: [] },
   webhooks: {},
   schedules: [],

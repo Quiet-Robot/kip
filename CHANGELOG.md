@@ -5,6 +5,37 @@ All notable changes to Kip are listed here. Kip follows
 
 ## Unreleased
 
+- **Your own logic rules.** `policy.logic` in `kip.config.json` holds if-then
+  rules that Kip Check works out in code, before any AI is asked. Tests on the
+  action (which tool, its risk, its arguments, who it goes to, what you said)
+  combine with all, any and not, and each answers yes, no or can't tell.
+  `block` and `ask` rules hold on "can't tell"; `allow` rules only act on a
+  sure yes and never get past the money, private data, background-send or
+  recipient checks. The Rules page lists them in plain words, and Kip won't
+  start with a broken rule. See [docs/RULES.md](docs/RULES.md).
+- **Kip Decide.** `POST /api/decide` lets your own code ask Kip's decision
+  engine a question with a fixed set of answers and get one back with a
+  confidence, or none when it isn't sure. Up to 20 questions are answered at
+  the same time.
+- **Faster checks for several actions.** When Kip takes several actions in
+  one step, Kip Check now decides them all at the same time. They still run in
+  order.
+- **Confidence report.** `npm run eval:decide` now shows how well the
+  decision model's confidence matches how often it's right, and the lowest
+  threshold with no wrong allows on the test set.
+- **Kip uses Claude Haiku by default.** New installs use `claude-haiku-5-5`,
+  the cheapest current Claude model, for everything (it was Claude Opus for
+  the main work). Haiku costs about a fortieth as much and answers faster;
+  it is less careful on long, many-step jobs. To change an existing install,
+  set `"model"` under `models.cloud` in `kip.config.json`, for example to
+  `claude-haiku-5-5`, `claude-sonnet-5-5` or `claude-opus-5-5`.
+- **Approve a draft right where Kip wrote it.** When a piece of work ends
+  with an email draft, the work page shows the email as it will look, with
+  **Approve and send**, a way to change it first, and **Ask Kip to change
+  it**. The Outbox has the same buttons. A person's approval still has to
+  pass the data rules, so a draft can't send private data out.
+- **`showUsage: false`** in the config hides how much AI each piece of work
+  used, for public demos.
 - **Optional decision sharing, off by default.** With `KIP_SHARE_URL` and
   `KIP_SHARE_TOKEN` set, Kip sends each Kip Check decision and what you did
   with it to Quiet Robot, to help train a better decision model. Email

@@ -32,8 +32,11 @@ export interface KipConfig {
   webhooks?: Record<string, string>;
   /** Modules exporting extra `jobs` and/or `tools` (e.g. a private package of ready-made jobs). Loaded by the server. */
   plugins?: string[];
-  /** Set by `npm run demo`: shows a banner saying answers are scripted. */
-  demo?: boolean;
+  /**
+   * Set by `kip demo`: shows a demo banner. "scripted" means a stand-in plays the
+   * AI model; "live" means the demo is using Claude with your API key.
+   */
+  demo?: boolean | "scripted" | "live";
 }
 
 export interface Kip {

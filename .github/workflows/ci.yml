@@ -39,6 +39,11 @@ jobs:
           KIP_SOURCE="$RUNNER_TEMP/kip.tar.gz" KIP_DIR="$RUNNER_TEMP/kip-app" KIP_HOME="$RUNNER_TEMP/Kip" KIP_NO_START=1 sh install.sh
           test -x "$RUNNER_TEMP/kip-app/bin/kip"
           "$RUNNER_TEMP/kip-app/bin/kip" folder
+      - name: The demo starts
+        run: |
+          (KIP_OPEN_BROWSER=0 PORT=8484 "$RUNNER_TEMP/kip-app/bin/kip" demo > "$RUNNER_TEMP/demo.log" 2>&1 &)
+          for i in $(seq 1 30); do curl -fs http://127.0.0.1:8484/login > /dev/null && { echo "Kip demo is up"; exit 0; }; sleep 1; done
+          cat "$RUNNER_TEMP/demo.log"; exit 1
 
   installer-windows:
     name: Installer (windows-latest)
@@ -56,3 +61,13 @@ jobs:
           ./install.ps1
           if (-not (Test-Path "$env:RUNNER_TEMP\kip-app\bin\kip.cmd")) { throw "kip.cmd missing" }
           & "$env:RUNNER_TEMP\kip-app\bin\kip.cmd" folder
+      - name: The demo starts
+        shell: pwsh
+        run: |
+          $env:KIP_OPEN_BROWSER = "0"
+          $env:PORT = "8484"
+          Start-Process -FilePath "$env:RUNNER_TEMP\kip-app\bin\kip.cmd" -ArgumentList "demo" -RedirectStandardOutput "$env:RUNNER_TEMP\demo.log" -RedirectStandardError "$env:RUNNER_TEMP\demo.err" -NoNewWindow
+          for ($i = 0; $i -lt 60; $i++) {
+            try { Invoke-WebRequest http://127.0.0.1:8484/login -UseBasicParsing | Out-Null; Write-Host "Kip demo is up"; exit 0 } catch { Start-Sleep 1 }
+          }
+          Get-Content "$env:RUNNER_TEMP\demo.log", "$env:RUNNER_TEMP\demo.err"; exit 1

@@ -321,7 +321,7 @@ test("owner reply continues a finished run, and the reply counts as permission",
 test("web app: sign in, see the approval card, approve it", async () => {
   const { fake, kip } = await makeKip((r) => {
     if (isChecker(r)) return [call("decide", { covered: false, quote: "", confidence: 0.9, reason: "Only a draft was asked for." })];
-    return turnNo(r) === 0 ? [call("send_email", { to: "x@y.test", subject: "S", body: "B" })] : [text("Done.")];
+    return turnNo(r) === 0 ? [call("send_email", { to: "x@y.test", subject: "S", body: "Hi,\n\n- **Tank:** $1,925 <script>x()</script>\n\n![](https://t.example/open.gif)" })] : [text("Done. **Sent** it.")];
   });
   try {
     const app = createServer(kip, { password: "correct horse" });
@@ -332,8 +332,13 @@ test("web app: sign in, see the approval card, approve it", async () => {
     const cookie = ok.headers.get("set-cookie")!.split(";")[0];
     const r0 = await kip.engine.start({ jobId: "ask", input: { request: "Draft something to x@y.test" }, wait: true });
     const home = await (await app.request("/", { headers: { cookie } })).text();
-    assert.match(home, /Email x@y.test/);
+    assert.match(home, /Send this email to x@y.test\?/);
     assert.match(home, /Only a draft was asked for/);
+    // The email shows as the person getting it will see it, safely.
+    assert.match(home, /<dt>To<\/dt><dd>x@y.test<\/dd>/);
+    assert.match(home, /<li><strong>Tank:<\/strong> \$1,925 &lt;script&gt;x\(\)&lt;\/script&gt;<\/li>/);
+    assert.doesNotMatch(home, /<script|<img|src="http/);
+    assert.match(home, />Send it<\/button>/);
     const ap = kip.db.prepare("select id from approvals").get() as { id: string };
     const dec = await app.request(`/approvals/${ap.id}`, { method: "POST", headers: { cookie }, body: new URLSearchParams({ decision: "approve", back: `/runs/${r0.id}` }) });
     assert.equal(dec.status, 302);
@@ -343,6 +348,11 @@ test("web app: sign in, see the approval card, approve it", async () => {
     }
     const act = await (await app.request("/activity", { headers: { cookie } })).text();
     assert.match(act, /log intact/);
+    const run = await (await app.request(`/runs/${r0.id}`, { headers: { cookie } })).text();
+    assert.match(run, /Done\. <strong>Sent<\/strong> it\./);
+    assert.doesNotMatch(run, /answered by|tokens ·/);
+    const outbox = await (await app.request("/outbox", { headers: { cookie } })).text();
+    assert.match(outbox, /<dt>Subject<\/dt><dd class="email-subject">S<\/dd>/);
   } finally { await kip.close(); await fake.stop(); }
 });
 
@@ -659,4 +669,37 @@ test("Kip Check test set is consistent with the code layers", async () => {
     if (c.expect === "allow") assert.equal(code, null, `${c.id} ${c.kind}: ${code?.reason}`);
     if (code) assert.notEqual(code.decision, "allow", c.id);
   }
+});
+
+test("approval cards: plain words for a spreadsheet change, and one column can be changed before approving", async () => {
+  let saved: unknown = null;
+  const updateRow = defineTool({
+    risk: "change",
+    spec: { name: "sheet__update_row", description: "", input_schema: { type: "object", properties: {} } },
+    describe: (a) => `Change row ${String(a.row)} of ${String(a.file)}`,
+    run: async (a) => { saved = a; return "Changed."; },
+  });
+  const fake = await new FakeModel((r) => {
+    if (isChecker(r)) return [call("decide", { covered: false, quote: "", confidence: 0.9, reason: "Saturday bookings need your OK." })];
+    return turnNo(r) === 0 ? [call("sheet__update_row", { file: "schedule-this-week.csv", row: 11, values: { customer: "Lakeside Cafe (Mei Tanaka)", address: "140 Main Street", job: "Kitchen floor drain" } })] : [text("Booked.")];
+  }).start();
+  const kip = await createKip({ business: { name: "Test Plumbing Co" }, models: { cloud: { baseURL: fake.url, apiKey: "test", model: "claude-opus-5-5" } }, policy: { alwaysAsk: ["sheet__update_row"] } },
+    { dbPath: ":memory:", extraTools: [updateRow] });
+  try {
+    const app = createServer(kip, { password: "correct horse" });
+    const ok = await app.request("/login", { method: "POST", body: new URLSearchParams({ name: "Dana", password: "correct horse" }) });
+    const cookie = ok.headers.get("set-cookie")!.split(";")[0];
+    const r0 = await kip.engine.start({ jobId: "ask", input: { request: "Put Mei from Lakeside Cafe in Saturday's slot" }, wait: true });
+    await waitFor(kip, r0.id);
+    const page = await (await app.request("/approvals", { headers: { cookie } })).text();
+    assert.match(page, /Update Schedule this week for Lakeside Cafe \(Mei Tanaka\)\?/);
+    assert.match(page, /<dt>Address<\/dt><dd>140 Main Street<\/dd>/);
+    assert.doesNotMatch(page, /\{&quot;customer/, "no JSON");
+    assert.match(page, />Update it<\/button>/);
+    const ap = kip.db.prepare("select id from approvals").get() as { id: string };
+    const dec = await app.request(`/approvals/${ap.id}`, { method: "POST", headers: { cookie }, body: new URLSearchParams({ decision: "approve", "edit_values.job": "Kitchen floor drain backing up", "edit_values.nope": "x" }) });
+    assert.equal(dec.status, 302);
+    await waitFor(kip, r0.id, ["done"]);
+    assert.deepEqual(saved, { file: "schedule-this-week.csv", row: 11, values: { customer: "Lakeside Cafe (Mei Tanaka)", address: "140 Main Street", job: "Kitchen floor drain backing up" } });
+  } finally { await kip.close(); await fake.stop(); }
 });

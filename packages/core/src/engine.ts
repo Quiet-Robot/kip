@@ -346,11 +346,25 @@ export class Engine {
 
     // "Change it": only text fields the action already had, and only real changes.
     const shown = JSON.parse(a.args) as Record<string, unknown>;
+    // A text value inside a group, like one column of a spreadsheet row, comes as "values.Customer".
     const changed: Record<string, string> = {};
-    for (const [k, v] of Object.entries(changes ?? {})) {
-      if (typeof shown[k] === "string" && typeof v === "string" && v.replace(/\r\n/g, "\n") !== shown[k]) changed[k] = v.replace(/\r\n/g, "\n");
+    const finalArgs: Record<string, unknown> = { ...shown };
+    for (const [k, raw] of Object.entries(changes ?? {})) {
+      if (typeof raw !== "string") continue;
+      const v = raw.replace(/\r\n/g, "\n");
+      const dot = k.indexOf(".");
+      if (dot < 0) {
+        if (typeof shown[k] === "string" && v !== shown[k]) { changed[k] = v; finalArgs[k] = v; }
+        continue;
+      }
+      const [group, field] = [k.slice(0, dot), k.slice(dot + 1)];
+      const inner = shown[group];
+      if (!inner || typeof inner !== "object" || Array.isArray(inner) || !Object.hasOwn(inner, field)) continue;
+      const before = (inner as Record<string, unknown>)[field];
+      if (typeof before !== "string" || v === before) continue;
+      changed[k] = v;
+      finalArgs[group] = { ...(finalArgs[group] as Record<string, unknown>), [field]: v };
     }
-    const finalArgs = { ...shown, ...changed };
     if (approve && tool && Object.keys(changed).length) {
       const verdict = this.o.checker.fixedRules({ tool, args: finalArgs, realArgs: finalArgs, mode: r.mode, ownerText: [], route: r.route, cloudAllowed: false });
       if (verdict?.decision === "block") return { ok: false, message: `Not sent: ${verdict.reason}` };
@@ -365,7 +379,7 @@ export class Engine {
       if (hashArgs(realArgs) !== a.args_hash) return { ok: false, message: "The action changed after it was shown; not run." };
       run(this.o.db, "update approvals set status='used' where id=?", a.id);
       const res = await this.execute(r, tool, finalArgs, JSON.parse(r.owner_text), by);
-      const fields = Object.keys(changed);
+      const fields = Object.keys(changed).map((k) => k.slice(k.indexOf(".") + 1));
       const edited = fields.length ? `${by} changed the ${fields.join(" and ").replace(/_/g, " ")} before approving. ` : "";
       // On cloud runs the model never sees private values, including ones a person typed in.
       const told = r.route === "cloud" ? this.o.rules.redact(edited, JSON.parse(r.redactions ?? "{}")) : edited;

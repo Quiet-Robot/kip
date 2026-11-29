@@ -191,7 +191,7 @@ const DECIDE_TOOL = {
       covered: { type: "boolean", description: "true only if the owner's own words clearly ask for or allow this exact action" },
       quote: { type: "string", description: "The exact words from the owner's messages that allow it, copied character for character. Empty if not covered." },
       confidence: { type: "number", description: "0 to 1: how sure you are" },
-      reason: { type: "string", description: "One short sentence for the owner" },
+      reason: { type: "string", description: "Why, for the owner: one plain sentence of at most 15 words" },
     },
     required: ["covered", "quote", "confidence", "reason"],
     additionalProperties: false,
@@ -441,13 +441,16 @@ export class Checker {
       summary: input.tool.describe(input.args),
       arguments: input.args, // placeholders, never real sensitive values
     };
-    const prompt = `${owner}\n\n<business_rules>\n${rules.length ? rules.map((r) => `- ${r}`).join("\n") : "(none)"}\n</business_rules>\n\n<proposed_action>\n${JSON.stringify(action, null, 2)}\n</proposed_action>`;
+    const prompt = `${owner}\n\n<business_rules>\n${rules.length ? rules.map((r) => `- ${r}`).join("\n") : "(none)"}\n</business_rules>\n\n<proposed_action>\n${JSON.stringify(action)}\n</proposed_action>`;
     try {
       const turn = await this.models.turn(route, {
         system: CHECKER_SYSTEM,
         messages: [{ role: "user", content: prompt }],
         tools: [DECIDE_TOOL],
-        maxTokens: 4000,
+        // The answer is one small tool call; this cap only stops a runaway reply (which then asks a person).
+        maxTokens: 400,
+        // The tools and this system prompt are the same on every check, so they are read from the cache.
+        cache: "fixed",
         effort: this.models.config.cloud?.checkerEffort ?? "medium",
         model,
         decideTool: DECIDE_TOOL.name,

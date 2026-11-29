@@ -114,6 +114,34 @@ to change them.
 * **Everything is on the record.** The **Activity** page shows every step and
   who approved what, and it can tell if the record was tampered with.
 
+## Which AI models Kip uses, and where your data goes
+
+Kip is open source and isn't locked to one AI company. Today it works with:
+
+* **Claude, through your own Anthropic account.** This is the default. Kip uses
+  Claude Haiku for both the work and Kip Check, and you can set `model` in
+  `kip.config.json` to Claude Sonnet or Claude Opus for harder work.
+* **A model on your own computer.** Any model server that speaks the Anthropic
+  Messages API (for example Ollama, vLLM, llama.cpp or LM Studio), set with
+  `KIP_LOCAL_MODEL_URL`. Work your data rules mark as private only goes to
+  this one. We haven't yet tested Kip with a real local model, so treat this as
+  early.
+
+**Where your data goes.** Your documents, contacts, settings and activity
+record stay in your Kip folder. With the default setup, the only place Kip
+sends anything for AI work is Anthropic, using your own API key, and card,
+bank and Social Security numbers are hidden from it first. Nothing goes to
+Quiet Robot. A few things send data elsewhere only if you turn them on: the
+Email and Calendar plugins talk to your own mail and calendar provider,
+Sandboxes runs code at Quiet Robot, and decision sharing
+([docs/SHARING.md](docs/SHARING.md)) sends Kip Check decisions to Quiet Robot
+with personal data removed. All of these are off by default.
+
+**Planned for hosted Kip and Kip Enterprise:** a private decision model that
+we run for Kip Check, trained for exactly that job. It doesn't exist yet,
+hosted Kip isn't open to customers yet, and the open source Kip will keep
+working with the models above.
+
 ## Free plugins
 
 Kip comes with free plugins for the everyday tools of a small business. Each

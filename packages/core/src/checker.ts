@@ -25,6 +25,9 @@
 //    file, or would clear fields the owner never mentioned. This layer can
 //    only ask, never allow.
 //
+// 2b. The fast check (optional, off by default; see fast.ts). A small yes/no
+//    model that settles only what it is very sure of; shadow mode logs only.
+//
 // 3. An isolated decision model, asked one typed question: "Do the
 //    owner's own words cover this exact action?" It sees ONLY the owner's
 //    messages, the client's rules and the proposed action. It never sees
@@ -50,6 +53,7 @@ import { RuleError } from "./logic.ts";
 import { allows, checkExamples, describeRule, guard, validateRules, type Facts, type LogicRule, type RuleExample, type RuleHit } from "./logic.ts";
 import { commandsOf } from "./commands.ts";
 import { recordMismatch } from "./records.ts";
+import { actionText, fastSettings, type FastChecker, type FastSettings } from "./fast.ts";
 import { reviewerSettings, settle, type Review, type Reviewer, type ReviewerSettings, type ReviewRequest } from "./reviewer.ts";
 
 export interface Policy {
@@ -69,6 +73,8 @@ export interface Policy {
   logic: LogicRule[];
   /** A second look at what the decision model held, before a person is asked (see reviewer.ts). Off by default. */
   reviewer?: Partial<ReviewerSettings>;
+  /** A small, quick yes/no model asked before the decision model (see fast.ts). Off by default. */
+  fast?: Partial<FastSettings>;
 }
 
 /** Per action: Kip Check decides, a person always approves, or the action is turned off. */
@@ -112,6 +118,8 @@ export interface Verdict {
   ms?: number;
   /** The decision model's own answer to "is this covered?", before the quote and threshold checks. */
   covered?: boolean;
+  /** The fast check's answer, when it was asked (also in shadow mode, when it decided nothing). */
+  fast?: { p: number; model: string; ms: number; shadow: boolean } | { error: string; model: string; ms: number; shadow: boolean };
   /** The reviewer's assessment, when it looked at this action. */
   review?: Pick<Review, "outcome" | "risk" | "authorization" | "confidence" | "model" | "ms" | "reason"> & {
     /** Why code held it anyway, when the model said approve or deny. */
@@ -219,10 +227,15 @@ export class Checker {
   public readonly reviewerSettings: ReviewerSettings;
   /** The reviewer, when policy.reviewer is on (set by createKip, or by a plugin). */
   public reviewer: Reviewer | null = null;
+  /** policy.fast, checked. */
+  public readonly fastSettings: FastSettings;
+  /** The fast check, when policy.fast is on (set by createKip). */
+  public fast: FastChecker | null = null;
   constructor(private models: Models, private rules: DataRules, policy: Policy = DEFAULT_POLICY, private contacts: ContactBook = () => ({ emails: [], phones: [] })) {
     // A rule with a mistake stops Kip at startup, rather than quietly never matching.
     policy = { ...policy, logic: validateRules(policy.logic) };
     this.reviewerSettings = reviewerSettings(policy.reviewer);
+    this.fastSettings = fastSettings(policy.fast);
     this.base = structuredClone(policy);
     this.policy = structuredClone(policy);
   }
@@ -373,6 +386,56 @@ export class Checker {
   async check(input: CheckInput): Promise<Verdict> {
     const decided = this.decideByCode(input);
     if (decided) return decided;
+
+    // The fast check, when it's on: settles only what it is very sure of.
+    // In shadow mode it runs beside the decision model and decides nothing.
+    const fast = this.fastAllowed(input) ? this.askFast(input) : null;
+    if (fast && !this.fastSettings.shadow) {
+      const f = await fast;
+      if ("p" in f && f.p >= this.fastSettings.allowAt) {
+        return { decision: "allow", layer: "checker", reason: "The owner's words cover this (fast check, very sure).", confidence: f.p, checkerModel: f.model, covered: true, ms: f.ms, fast: f };
+      }
+      if ("p" in f && this.fastSettings.askAt > 0 && f.p <= this.fastSettings.askAt) {
+        return { decision: "ask", layer: "checker", reason: "The owner's words don't seem to cover this (fast check, very sure).", confidence: 1 - f.p, checkerModel: f.model, covered: false, ms: f.ms, fast: f };
+      }
+      return this.withFast(await this.checkWithModels(input), f, true);
+    }
+    const verdict = await this.checkWithModels(input);
+    return fast ? this.withFast(verdict, await fast, false) : verdict;
+  }
+
+  /** Data that must stay on this machine never goes to a fast check elsewhere. */
+  private fastAllowed(input: CheckInput) {
+    if (!this.fast || !this.fastSettings.on) return false;
+    return !(this.fast.where === "cloud" && input.route === "local" && !input.cloudAllowed);
+  }
+
+  /** Never throws: a timeout or error comes back as { error }, and the action goes on to the decision model. */
+  private async askFast(input: CheckInput): Promise<NonNullable<Verdict["fast"]>> {
+    const fast = this.fast!;
+    const shadow = this.fastSettings.shadow;
+    const ctl = new AbortController();
+    const started = performance.now();
+    const timer = setTimeout(() => ctl.abort(), this.fastSettings.timeoutMs);
+    try {
+      const a = await Promise.race([
+        fast.score({ ownerText: input.ownerText, action: actionText(input.tool.spec.name, input.args) }, ctl.signal),
+        new Promise<never>((_, reject) => ctl.signal.addEventListener("abort", () => reject(new Error("timed out")), { once: true })),
+      ]);
+      return { ...a, shadow };
+    } catch (err) {
+      return { error: (err as Error).message.slice(0, 200), model: fast.name, ms: Math.round(performance.now() - started), shadow };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private withFast(v: Verdict, f: NonNullable<Verdict["fast"]>, serial: boolean): Verdict {
+    return { ...v, fast: f, ...(serial ? { ms: (v.ms ?? 0) + f.ms } : {}) };
+  }
+
+  /** The decision model ladder, then the reviewer. */
+  private async checkWithModels(input: CheckInput): Promise<Verdict> {
 
     // The decider asks a small fast model first. An unsure answer goes up
     // the ladder once per step: on a local run to the cloud (only when this

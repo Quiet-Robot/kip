@@ -5,6 +5,14 @@ All notable changes to Kip are listed here. Kip follows
 
 ## Unreleased
 
+- **The record check.** Kip Check now asks when an action is aimed at the
+  wrong record: a name a letter or two off the one you wrote ("Barker" for
+  "Baker"), a file from a look-alike client's folder, or an edit that would
+  clear fields you didn't mention. Code only; it can only ask.
+- **The fast check.** An optional small yes/no model asked before the decision
+  model, which settles only what it is very sure of. Off by default, and
+  shadow mode (log only) when first turned on. See
+  [docs/RULES.md](docs/RULES.md#the-fast-check).
 - **Cheaper Kip Check.** Each check now costs about 40% less on Claude Haiku
   (about $0.12 per 1,000 checks, down from about $0.20), with the same
   answers on the test sets. The fixed part of the prompt is cached, the action

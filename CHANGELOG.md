@@ -5,6 +5,13 @@ All notable changes to Kip are listed here. Kip follows
 
 ## Unreleased
 
+- **Approve a draft right where Kip wrote it.** When a piece of work ends
+  with an email draft, the work page shows the email as it will look, with
+  **Approve and send**, a way to change it first, and **Ask Kip to change
+  it**. The Outbox has the same buttons. A person's approval still has to
+  pass the data rules, so a draft can't send private data out.
+- **`showUsage: false`** in the config hides how much AI each piece of work
+  used, for public demos.
 - **Optional decision sharing, off by default.** With `KIP_SHARE_URL` and
   `KIP_SHARE_TOKEN` set, Kip sends each Kip Check decision and what you did
   with it to Quiet Robot, to help train a better decision model. Email

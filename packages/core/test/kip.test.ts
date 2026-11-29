@@ -367,3 +367,34 @@ test("documents: PDFs and Word files are searchable alongside text files", async
   assert.deepEqual(hit("guaranteed"), ["warranty.pdf"]);
   assert.deepEqual(hit("invoices"), ["contract.docx"]);
 });
+
+test("change it: a person can edit an email before approving, the edit is recorded, and private data still can't leave", async () => {
+  const { fake, kip } = await makeKip((r) => {
+    if (isChecker(r)) return [call("decide", { covered: false, quote: "", confidence: 0.2, reason: "The owner asked for a draft." })];
+    if (turnNo(r) === 0) return [call("send_email", { to: "sam@customer.test", subject: "Your quote", body: "The total is $300." })];
+    return [text("Done.")];
+  });
+  try {
+    // 1. An edited body is what gets sent, and the activity log says what changed.
+    const r1 = await kip.engine.start({ jobId: "ask", input: { request: "Draft the quote email to sam@customer.test" }, wait: true });
+    assert.equal((await waitFor(kip, r1.id)).status, "waiting_approval");
+    const ap1 = kip.db.prepare("select id from approvals where run_id = ?").get(r1.id) as { id: string };
+    const res1 = await kip.engine.decide(ap1.id, true, "Dana", undefined, { body: "The total is $300.\r\nThanks, Dana", to: "someone@else.test" as string, run_id: "x" });
+    assert.equal(res1.ok, true);
+    await waitFor(kip, r1.id, ["done", "failed"]);
+    const sent = kip.db.prepare("select to_addr, body from outbox where run_id = ?").get(r1.id) as { to_addr: string; body: string };
+    assert.equal(sent.body, "The total is $300.\nThanks, Dana");
+    assert.equal(sent.to_addr, "someone@else.test", "text fields the action already had can be changed");
+    const log = kip.db.prepare("select detail from audit where action = 'approval.approved' and run_id = ?").get(r1.id) as { detail: string };
+    assert.deepEqual(JSON.parse(log.detail).changed, ["body", "to"]);
+
+    // 2. Typing a Social Security number into an outside email is refused, and the approval stays open.
+    const r2 = await kip.engine.start({ jobId: "ask", input: { request: "Draft the quote email to sam@customer.test" }, wait: true });
+    assert.equal((await waitFor(kip, r2.id)).status, "waiting_approval");
+    const ap2 = kip.db.prepare("select id from approvals where run_id = ?").get(r2.id) as { id: string };
+    const res2 = await kip.engine.decide(ap2.id, true, "Dana", undefined, { body: "Your SSN on file is 123-45-6789." });
+    assert.equal(res2.ok, false);
+    assert.match(res2.message, /^Not sent/);
+    assert.equal((kip.db.prepare("select status from approvals where id = ?").get(ap2.id) as { status: string }).status, "pending");
+  } finally { await kip.close(); await fake.stop(); }
+});

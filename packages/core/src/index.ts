@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Quiet Robot LLC
 export { createKip, loadConfig, type Kip, type KipConfig } from "./app.ts";
-export { createServer, type ServerOptions } from "./web/server.ts";
+export { createServer, gatewaySignature, GATEWAY_MAX_AGE_MS, type ServerOptions } from "./web/server.ts";
 export { Engine, type RunRow, type RunStatus } from "./engine.ts";
 export { Checker, DEFAULT_POLICY, quoteIsGenuine, type Policy, type Verdict } from "./checker.ts";
 export { DataRules, DEFAULT_RULES, type DataRule } from "./datarules.ts";

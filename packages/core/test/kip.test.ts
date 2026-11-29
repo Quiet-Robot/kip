@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Audit, Checker, DataRules, DEFAULT_POLICY, Models, createKip, createServer, openDb, quoteIsGenuine, run as exec, type Kip, type Job, defineTool } from "../src/index.ts";
+import { Audit, Checker, DataRules, DEFAULT_POLICY, Models, createKip, createServer, gatewaySignature, openDb, quoteIsGenuine, run as exec, type Kip, type Job, defineTool } from "../src/index.ts";
 import { FakeModel, call, text, isChecker, turnNo, lastUser, type FakeRequest } from "./fake-model.ts";
 
 process.env.KIP_ALLOW_UNSAFE_LOCAL_EXEC = "1"; // tests run code with the local dev runner
@@ -366,4 +366,50 @@ test("documents: PDFs and Word files are searchable alongside text files", async
   const hit = (q: string) => (db.prepare("select path from docs where docs match ?").all(q) as { path: string }[]).map((x) => x.path);
   assert.deepEqual(hit("guaranteed"), ["warranty.pdf"]);
   assert.deepEqual(hit("invoices"), ["contract.docx"]);
+});
+
+test("web app: a sign-in gateway can sign people in, and its headers are ignored without a secret", async () => {
+  const { fake, kip } = await makeKip(() => [text("ok")]);
+  try {
+    const secret = "g".repeat(40);
+    const headersFor = (name: string, path: string, opts: { ts?: number; method?: string; key?: string } = {}) => {
+      const user64 = Buffer.from(name).toString("base64url");
+      const ts = String(opts.ts ?? Date.now());
+      return { "x-kip-gateway-user": user64, "x-kip-gateway-ts": ts, "x-kip-gateway-sig": gatewaySignature(opts.key ?? secret, user64, ts, opts.method ?? "GET", path) };
+    };
+    assert.throws(() => createServer(kip, { password: "correct horse", gatewaySecret: "short" }), /at least 32/);
+
+    const app = createServer(kip, { password: "correct horse", gatewaySecret: secret });
+    const ok = await app.request("/", { headers: headersFor("Dana Ruiz", "/") });
+    assert.equal(ok.status, 200, "valid signature signs in");
+    assert.match(await ok.text(), /Hi Dana Ruiz/);
+    await app.request("/runs", { headers: headersFor("Dana Ruiz", "/runs") });
+    const signIns = kip.audit.list({}).filter((e) => e.action === "person.signed_in");
+    assert.equal(signIns.length, 1, "recorded once, not on every page");
+    assert.equal(signIns[0].detail.via, "gateway");
+
+    assert.equal((await app.request("/", { headers: headersFor("Dana", "/", { ts: Date.now() - 61_000 }) })).status, 302, "expired");
+    assert.equal((await app.request("/", { headers: headersFor("Dana", "/", { key: "x".repeat(40) }) })).status, 302, "bad signature");
+    assert.equal((await app.request("/runs", { headers: headersFor("Dana", "/") })).status, 302, "signed for another path");
+    assert.equal((await app.request("/notes", { method: "POST", headers: headersFor("Dana", "/notes") })).status, 302, "signed for another method");
+
+    const plain = createServer(kip, { password: "correct horse" });
+    assert.equal((await plain.request("/", { headers: headersFor("Dana", "/") })).status, 302, "headers ignored without a secret");
+  } finally { await kip.close(); await fake.stop(); }
+});
+
+test("api: runs changed since a time, with token counts", async () => {
+  const { fake, kip } = await makeKip(() => [text("Done.")]);
+  try {
+    const app = createServer(kip, { password: "correct horse", apiToken: "t".repeat(32) });
+    const auth = { authorization: `Bearer ${"t".repeat(32)}` };
+    assert.equal((await app.request("/api/runs")).status, 401);
+    const before = new Date(Date.now() - 1000).toISOString();
+    const r = await kip.engine.start({ jobId: "ask", input: { request: "Hello" }, wait: true });
+    const list = (await (await app.request(`/api/runs?since=${encodeURIComponent(before)}`, { headers: auth })).json()) as { id: string; tokens: { input: number } }[];
+    assert.ok(list.some((x) => x.id === r.id));
+    const later = (await (await app.request(`/api/runs?since=${encodeURIComponent(new Date(Date.now() + 60_000).toISOString())}`, { headers: auth })).json()) as unknown[];
+    assert.equal(later.length, 0);
+    assert.equal((await app.request("/api/runs?since=yesterday", { headers: auth })).status, 400);
+  } finally { await kip.close(); await fake.stop(); }
 });

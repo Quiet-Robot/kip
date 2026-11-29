@@ -14,7 +14,8 @@
     "demo": "node --disable-warning=ExperimentalWarning --import tsx apps/kip/src/demo.ts",
     "dev": "node --disable-warning=ExperimentalWarning --import tsx --watch apps/kip/src/main.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "node --import tsx --test --test-concurrency=1 'packages/*/test/*.test.ts' 'apps/*/test/*.test.ts'"
+    "test": "node --import tsx --test --test-concurrency=1 'packages/*/test/*.test.ts' 'apps/*/test/*.test.ts'",
+    "eval:decide": "node --disable-warning=ExperimentalWarning --import tsx packages/core/eval/run-decide.ts"
   },
   "engines": {
     "node": ">=22.13"

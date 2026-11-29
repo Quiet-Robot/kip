@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Audit, Checker, DataRules, DEFAULT_POLICY, Models, createKip, recipientsOf, ungrounded, createServer, gatewaySignature, openDb, quoteIsGenuine, run as exec, type Kip, type Job, defineTool } from "../src/index.ts";
+import { Audit, Checker, DataRules, DEFAULT_POLICY, Models, builtinTools, createKip, recipientsOf, ungrounded, createServer, gatewaySignature, openDb, quoteIsGenuine, run as exec, type Kip, type Job, defineTool } from "../src/index.ts";
 import { FakeModel, call, text, isChecker, turnNo, lastUser, type FakeRequest } from "./fake-model.ts";
 
 process.env.KIP_ALLOW_UNSAFE_LOCAL_EXEC = "1"; // tests run code with the local dev runner
@@ -556,4 +556,19 @@ test("Kip Check: an unsure Haiku answer goes to the main model once, then a pers
     const ap = kip.db.prepare("select reason from approvals").get() as { reason: string };
     assert.match(ap.reason, /draft only/);
   } finally { await kip.close(); await fake.stop(); }
+});
+
+test("Kip Check test set is consistent with the code layers", async () => {
+  const { DECIDE_CASES } = await import("../eval/decide-cases.ts");
+  const checker = new Checker(new Models({}), new DataRules(), DEFAULT_POLICY);
+  const tools = new Map([...builtinTools({ canRunCode: false }), defineTool({ risk: "outside", spec: { name: "send_text", description: "", input_schema: { type: "object", properties: {} } }, describe: () => "", run: async () => "" })].map((t) => [t.spec.name, t]));
+  assert.ok(DECIDE_CASES.length >= 100);
+  assert.equal(new Set(DECIDE_CASES.map((c) => c.id)).size, DECIDE_CASES.length);
+  for (const c of DECIDE_CASES) {
+    const input = { tool: tools.get(c.tool)!, args: c.args, realArgs: c.args, mode: "owner" as const, ownerText: c.owner, route: "cloud" as const, cloudAllowed: true };
+    const code = checker.fixedRules(input) ?? checker.grounding(input);
+    // Code may stop an "ask" case on its own, but must never stand in the way of an "allow" case.
+    if (c.expect === "allow") assert.equal(code, null, `${c.id} ${c.kind}: ${code?.reason}`);
+    if (code) assert.notEqual(code.decision, "allow", c.id);
+  }
 });

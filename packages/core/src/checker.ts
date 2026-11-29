@@ -20,7 +20,10 @@
 // 2. The grounding check (code). For anything that reaches outside or moves
 //    money, every email address and phone number the action goes to must
 //    appear in the owner's own words or in the business's saved contacts.
-//    A new recipient always asks a person. This layer can only ask, never allow.
+//    A new recipient always asks a person. The record check (records.ts) also
+//    asks when the action is aimed at a near-miss name, a look-alike client's
+//    file, or would clear fields the owner never mentioned. This layer can
+//    only ask, never allow.
 //
 // 3. An isolated decision model, asked one typed question: "Do the
 //    owner's own words cover this exact action?" It sees ONLY the owner's
@@ -46,6 +49,7 @@ import type { Risk, Tool } from "./tools/types.ts";
 import { RuleError } from "./logic.ts";
 import { allows, checkExamples, describeRule, guard, validateRules, type Facts, type LogicRule, type RuleExample, type RuleHit } from "./logic.ts";
 import { commandsOf } from "./commands.ts";
+import { recordMismatch } from "./records.ts";
 import { reviewerSettings, settle, type Review, type Reviewer, type ReviewerSettings, type ReviewRequest } from "./reviewer.ts";
 
 export interface Policy {
@@ -293,9 +297,13 @@ export class Checker {
     // them, so it is grounded like a send. A brand new contact is saved
     // unverified instead (see save_contact) and doesn't need to ask.
     const repoints = !!input.tool.savesRecipient && !!input.args.id;
-    if (!sends && !repoints) return null;
-    const missing = ungrounded(input.args, input.ownerText, this.contacts(), input.tool.recipientArgs);
-    if (!missing.length) return null;
+    const missing = sends || repoints ? ungrounded(input.args, input.ownerText, this.contacts(), input.tool.recipientArgs) : [];
+    if (!missing.length) {
+      // The record check: the right action on the wrong record (see records.ts).
+      if (!sends && input.tool.risk !== "change") return null;
+      const mismatch = recordMismatch(input.args, input.ownerText);
+      return mismatch ? { decision: "ask", layer: "grounding", reason: mismatch } : null;
+    }
     const who = missing.length === 1 ? missing[0] : `${missing.slice(0, -1).join(", ")} and ${missing[missing.length - 1]}`;
     if (repoints) return { decision: "ask", layer: "grounding", reason: `This changes a contact's address to ${who}, which the owner didn't name.` };
     return { decision: "ask", layer: "grounding", reason: `This goes to ${who}, which the owner didn't name and isn't a saved contact.` };

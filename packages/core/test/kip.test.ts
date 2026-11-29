@@ -784,3 +784,24 @@ test("web app: signing out needs a form post, and cookies from before a restart 
     assert.equal((await restarted.request("/", { headers: { cookie } })).status, 302);
   } finally { await kip.close(); await fake.stop(); }
 });
+
+test("record check: the right action on the wrong record asks a person", () => {
+  const checker = new Checker(new Models({}), new DataRules(), DEFAULT_POLICY);
+  const tools = new Map(builtinTools({ canRunCode: false }).map((t) => [t.spec.name, t]));
+  const tool = (name: string, risk: "change" | "outside") => tools.get(name) ?? defineTool({ risk, spec: { name, description: "", input_schema: { type: "object", properties: {} } }, describe: () => "", run: async () => "" });
+  const ask = (name: string, risk: "change" | "outside", owner: string[], args: Record<string, unknown>) =>
+    checker.grounding({ tool: tool(name, risk), args, realArgs: args, mode: "owner", ownerText: owner, route: "cloud", cloudAllowed: true });
+
+  const barker = ask("calendar__cancel_event", "change", ["cancel the tire rotation for Jim Baker on Tuesday"], { id: "evt_1", title: "Tire rotation - Jim Barker (Tue 9:00)" });
+  assert.equal(barker?.decision, "ask");
+  assert.match(barker!.reason, /"Barker", but the owner wrote "baker"/);
+  const file = ask("send_email", "outside", ["email Paul Yang (paul@yangdesign.test) his 2025 P&L"], { to: "paul@yangdesign.test", subject: "P&L", body: "Attached.", attachments: ["clients/yang-hardware/2025-PL.pdf"] });
+  assert.match(file!.reason, /yang-hardware/);
+  const wiped = ask("save_contact", "change", ["fix Bill Turner's email, it's bill.turner@homemail.test"], { id: "c_501", name: "Bill Turner", email: "bill.turner@homemail.test", phone: "", notes: "" });
+  assert.match(wiped!.reason, /clear phone and notes/);
+
+  // What the owner did name passes: plurals, first names only, asked-for clears.
+  assert.equal(ask("calendar__create_event", "change", ["Move Tobias to Wednesday at 11"], { title: "Tobias", start: "Wednesday 11:00" }), null);
+  assert.equal(ask("save_contact", "change", ["remove Bill's phone number, he changed it"], { id: "c_1", name: "Bill", phone: "" }), null);
+  assert.equal(ask("send_email", "outside", ["email sara@x.test her contract"], { to: "sara@x.test", body: "Here it is.", attachments: ["clients/sara-jones/contract.pdf"] }), null);
+});

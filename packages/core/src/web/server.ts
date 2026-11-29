@@ -10,7 +10,7 @@ import { getConnInfo } from "@hono/node-server/conninfo";
 import type { Kip } from "../app.ts";
 import { all, one, run as exec, now } from "../db.ts";
 import type { RunRow } from "../engine.ts";
-import { html, page, type Html } from "./html.ts";
+import { html, page, raw, type Html } from "./html.ts";
 import { editableFields, emailPreview, md, presentAction } from "./present.ts";
 import { TOOL_MODES, type ToolMode } from "../checker.ts";
 import { describeRule } from "../logic.ts";
@@ -203,18 +203,21 @@ export function createServer(kip: Kip, opts: ServerOptions) {
   app.get("/api/audit", (c) => c.json({ verify: kip.audit.verify(), events: kip.audit.list({ limit: Number(c.req.query("limit")) || 200 }) }));
 
   // ----- sign in -----
-  app.get("/login", (c) => c.html(page({ title: "Sign in", business }, html`
+  // A wrong password shows the form again, with the name kept and the reason above it.
+  const loginPage = (error?: string, name = "") => page({ title: error ? "Sign in (error)" : "Sign in", business }, html`
     <h1>Sign in to Kip</h1><p class="lead">Your office's AI helper.</p>
+    ${error ? html`<p class="card err" role="alert" id="login-error">${error}</p>` : ""}
     <form method="post" class="card" style="max-width:420px">
-      <label>Your name</label><input name="name" required autocomplete="name">
-      <label>Office password</label><input name="password" type="password" required autocomplete="current-password">
-      <p><button class="btn">Sign in</button></p></form>`)));
+      <label>Your name</label><input name="name" required autocomplete="name" value="${name}">
+      <label>Office password</label><input name="password" type="password" required autocomplete="current-password"${raw(error ? ' aria-invalid="true" aria-describedby="login-error" autofocus' : "")}>
+      <p><button class="btn">Sign in</button></p></form>`);
+  app.get("/login", (c) => c.html(loginPage()));
   app.post("/login", async (c) => {
     const addr = addressOf(c);
     const f = failures.get(addr);
     if (f && f.until > Date.now()) {
       const mins = Math.ceil((f.until - Date.now()) / 60_000);
-      return c.html(page({ title: "Sign in", business }, html`<h1>Sign in to Kip</h1><p class="lead">Too many wrong passwords. Try again in ${mins} minute${mins > 1 ? "s" : ""}.</p>`), 429);
+      return c.html(page({ title: "Sign in", business }, html`<h1>Sign in to Kip</h1><p class="lead" role="alert">Too many wrong passwords. Try again in ${mins} minute${mins > 1 ? "s" : ""}.</p>`), 429);
     }
     const b = await c.req.parseBody();
     const name = String(b.name ?? "").trim().slice(0, 60);
@@ -222,7 +225,7 @@ export function createServer(kip: Kip, opts: ServerOptions) {
       const count = (f?.count ?? 0) + 1;
       failures.set(addr, { count, until: count >= 5 ? Date.now() + Math.min(2 ** (count - 5), 60) * 60_000 : 0 });
       kip.audit.log("person.sign_in_failed", { address: addr }, { actor: "system" });
-      return c.html(page({ title: "Sign in", business }, html`<h1>Sign in to Kip</h1><p class="lead">That password didn't match.</p><p><a href="/login">Try again</a></p>`), 401);
+      return c.html(loginPage("That password didn't match. Try again.", name), 401);
     }
     failures.delete(addr);
     const exp = String(Date.now() + 12 * 3600_000);
@@ -292,7 +295,15 @@ export function createServer(kip: Kip, opts: ServerOptions) {
     const approvals = all<ApprovalRow>(kip.db, "select * from approvals where run_id = ? order by created_at", r.id);
     const owner = JSON.parse(r.owner_text) as string[];
     const drafts = all<OutboxRow>(kip.db, "select * from outbox where run_id = ? order by created_at", r.id);
+    // While Kip works the page reloads itself every few seconds. Anyone can turn
+    // that off (WCAG 2.2.1), for example to read with a screen reader or keyboard.
+    const working = r.status === "running";
+    const live = working && c.req.query("live") !== "0";
+    const liveBar = !working ? "" : live
+      ? html`<p class="live" role="status">Kip is working. This page updates every 5 seconds. <a href="/runs/${r.id}?live=0">Pause updates</a></p>`
+      : html`<p class="live" role="status">Updates are paused. <a href="/runs/${r.id}?live=0">Check now</a> <a href="/runs/${r.id}">Resume updates</a></p>`;
     return render(c, r.title, "/runs", html`
+      ${liveBar}
       <p class="small muted"><a href="/runs">Work</a> / ${kip.engine.job(r.job)?.name ?? r.job}</p>
       <h1>${r.title}</h1>
       <p class="lead"><span class="pill ${r.status}">${STATUS_WORDS[r.status]}</span> · ${[
@@ -309,7 +320,7 @@ export function createServer(kip: Kip, opts: ServerOptions) {
       <h2>What was asked</h2>${owner.map((t) => html`<div class="card"><div class="result">${t}</div></div>`)}
       <h2>What Kip did</h2>${events.length ? events.map(stepLine) : html`<p class="empty">Nothing yet.</p>`}
       ${r.input_tokens + r.output_tokens && kip.config.showUsage !== false && !kip.config.demo ? html`<p class="small muted">AI used for this work: ${(r.input_tokens + r.output_tokens).toLocaleString("en-US")} tokens${r.route === "local" ? ", on this machine" : ""}.</p>` : ""}`,
-      r.status === "running" ? 3 : undefined);
+      live ? 5 : undefined);
   });
   app.post("/runs/:id/reply", async (c) => {
     const b = await c.req.parseBody();
@@ -367,7 +378,7 @@ export function createServer(kip: Kip, opts: ServerOptions) {
   app.get("/notes", (c) => {
     const rows = all<{ id: string; text: string; source_quote: string | null; source_run: string | null; created_at: string }>(kip.db, "select * from notes order by created_at desc");
     return render(c, "Notes", "/notes", html`<h1>Notes</h1><p class="lead">What Kip remembers. It only learns from what people here tell it, never from emails or documents. Change or remove anything.</p>
-      <form method="post" action="/notes" class="card row"><input name="text" placeholder="e.g. We never quote weekend jobs below $400." required><button class="btn">Add</button></form>
+      <form method="post" action="/notes" class="card row"><input name="text" aria-label="New note" placeholder="e.g. We never quote weekend jobs below $400." required><button class="btn">Add</button></form>
       ${rows.map((n) => html`<div class="card row"><div style="flex:1">${n.text}<div class="small muted">${n.source_quote ? html`From: “${n.source_quote}” · <a href="/runs/${n.source_run}">source</a>` : "Added by hand"} · ${n.created_at.slice(0, 10)}</div></div>
         <form method="post" action="/notes/${n.id}/delete" class="inline"><button class="btn light">Forget</button></form></div>`)}`);
   });

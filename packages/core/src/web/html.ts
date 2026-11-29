@@ -56,7 +56,7 @@ dl.facts dt{color:var(--muted)}dl.facts dd{margin:0;overflow-wrap:anywhere}
 `;
 
 const CSS = `
-:root{--paper:#EFEDE7;--card:#fbfaf7;--ink:#141517;--muted:#5E636B;--line:#DEDCD5;--stone:#E2DFD8;--signal:#FF5B2E;--ok:#1f7a4d;--warn:#a15c00;--bad:#b3261e;--link:#1a56c4}
+:root{--paper:#EFEDE7;--card:#fbfaf7;--ink:#141517;--muted:#5E636B;--line:#DEDCD5;--stone:#E2DFD8;--signal:#FF5B2E;--on-signal:#141517;--ok:#17663f;--warn:#a15c00;--bad:#b3261e;--link:#1a56c4}
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--paper:#141517;--card:#1c1e21;--ink:#EFEDE7;--muted:#9aa0a8;--line:#30333a;--stone:#26282c;--ok:#5fd49a;--warn:#f0b35a;--bad:#ff8a80;--link:#8ab4ff}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
@@ -67,7 +67,7 @@ header.top{display:flex;align-items:center;gap:20px;padding:14px 20px;border-bot
 nav{display:flex;gap:4px;flex-wrap:wrap}
 nav a{padding:6px 10px;border-radius:8px;text-decoration:none;color:var(--muted)}
 nav a.on,nav a:hover{background:var(--stone);color:var(--ink)}
-nav .count{background:var(--signal);color:#fff;border-radius:99px;padding:0 7px;font-size:12px;margin-left:4px}
+nav .count{background:var(--signal);color:var(--on-signal);border-radius:99px;padding:0 7px;font-size:12px;margin-left:4px}
 main{max-width:980px;margin:0 auto;padding:24px 16px 64px}
 h1{font-size:28px;letter-spacing:-.02em;margin:8px 0 4px}
 h2{font-size:18px;margin:28px 0 10px}
@@ -83,12 +83,12 @@ p.lead{color:var(--muted);margin:0 0 20px}
 .small{font-size:13px}
 .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px}
 .pill{display:inline-block;padding:1px 9px;border-radius:99px;font-size:12px;border:1px solid var(--line);background:var(--stone)}
-.pill.running{color:var(--warn)} .pill.waiting_approval{background:var(--signal);color:#fff;border-color:var(--signal)}
+.pill.running{color:var(--warn)} .pill.waiting_approval{background:var(--signal);color:var(--on-signal);border-color:var(--signal)}
 .pill.done{color:var(--ok)} .pill.failed,.pill.stopped{color:var(--bad)}
 .btn{display:inline-block;border:1px solid var(--ink);background:var(--ink);color:var(--paper);border-radius:10px;padding:8px 14px;font:inherit;cursor:pointer;text-decoration:none}
 .linkish{border:0;background:none;padding:0;font:inherit;color:inherit;text-decoration:underline;cursor:pointer}
 .btn.light{background:transparent;color:var(--ink)}
-.btn.go{background:var(--signal);border-color:var(--signal);color:#fff}
+.btn.go{background:var(--signal);border-color:var(--signal);color:var(--on-signal)}
 form.inline{display:inline}
 input,textarea,select{font:inherit;width:100%;padding:9px 11px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
 textarea{min-height:110px}
@@ -105,6 +105,14 @@ pre{white-space:pre-wrap;word-break:break-word;background:var(--stone);padding:1
 .step .dot.allow{background:var(--ok)} .step .dot.ask{background:var(--signal)} .step .dot.block{background:var(--bad)}
 .result{white-space:pre-wrap}
 .empty{color:var(--muted);padding:12px 0}
+.skip{position:absolute;left:12px;top:-80px;z-index:9;background:var(--ink);color:var(--paper);padding:10px 16px;border-radius:8px;font-weight:600;text-decoration:none}
+.skip:focus{top:12px}
+main:focus{outline:none}
+.tbl{overflow-x:auto;max-width:100%}
+.tbl:focus-visible,.btn:focus-visible,a:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.linkish{min-height:24px}
+.live{display:flex;gap:6px 12px;flex-wrap:wrap;align-items:center;background:var(--stone);border-radius:10px;padding:8px 12px;font-size:14px;margin:0 0 12px}
+.err{border-left:5px solid var(--bad)}
 ${MARKDOWN_CSS}`;
 
 const LOGO = raw(`<svg viewBox="0 0 32 32" aria-hidden="true"><line x1="16" y1="3" x2="16" y2="8" stroke="currentColor" stroke-width="2"/><circle cx="16" cy="3" r="2.4" fill="#FF5B2E"/><rect x="4" y="8" width="24" height="20" rx="7" fill="currentColor"/><path d="M10 18q2.5 2.5 5 0M17 18q2.5 2.5 5 0" stroke="var(--paper)" stroke-width="2" fill="none" stroke-linecap="round"/></svg>`);
@@ -116,8 +124,26 @@ export function page(opts: { title: string; active?: string; user?: string; wait
   ];
   return html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${opts.title} · Kip</title>${opts.refresh ? raw(`<meta http-equiv="refresh" content="${opts.refresh}">`) : ""}<style>${raw(CSS)}</style></head>
-<body><header class="top"><a class="brand" href="/">${LOGO} kip</a><span class="muted small">for ${opts.business}</span>
+<body><a class="skip" href="#main">Skip to content</a><header class="top"><a class="brand" href="/">${LOGO} kip</a><span class="muted small">for ${opts.business}</span>
 ${opts.user ? html`<nav>${nav.map(([href, label]) => html`<a href="${href}" class="${opts.active === href ? "on" : ""}">${label}${href === "/approvals" && opts.waiting ? html`<span class="count">${opts.waiting}</span>` : ""}</a>`)}</nav>
 <span style="margin-left:auto" class="small muted">${opts.user} · <form method="post" action="/logout" style="display:inline"><button class="linkish">Sign out</button></form></span>` : ""}</header>
-<main>${body}</main></body></html>`.s;
+<main id="main" tabindex="-1">${raw(accessible(body.s))}</main></body></html>`.s;
+}
+
+/**
+ * Small fixes applied to every page body: a <label> written just before its
+ * field is tied to it (for= and id=), and tables scroll inside their own box
+ * on narrow screens instead of pushing the whole page sideways.
+ */
+export function accessible(body: string) {
+  let n = 0;
+  const linked = body.replace(
+    /<label((?:(?!\bfor=)[^>])*)>([\s\S]*?)<\/label>(\s*)<(input|textarea|select)\b((?:(?!\bid=)[^>])*)>/g,
+    (_m, la: string, text: string, gap: string, tag: string, attrs: string) => {
+      const id = `f${++n}`;
+      return `<label${la} for="${id}">${text}</label>${gap}<${tag} id="${id}"${attrs}>`;
+    },
+  );
+  let t = 0;
+  return linked.replace(/<table\b/g, () => `<div class="tbl" role="region" aria-label="Table ${++t}" tabindex="0"><table`).replace(/<\/table>/g, "</table></div>");
 }

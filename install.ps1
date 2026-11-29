@@ -67,15 +67,21 @@ try {
   Expand-Archive $kipZip -DestinationPath (Join-Path $tmp 'src') -Force
   $src = (Get-ChildItem (Join-Path $tmp 'src') | Select-Object -First 1).FullName
   if (-not (Test-Path (Join-Path $src 'apps\kip\src\main.ts'))) { Fail "the Kip download looks incomplete." }
+  # Install next to its final place and then rename it, because npm links Kip's
+  # own packages with folder links that don't survive a move to another drive.
+  New-Item -ItemType Directory -Force -Path $KipDir | Out-Null
+  $appDir = Join-Path $KipDir 'app'
+  $newApp = Join-Path $KipDir 'app-new'
+  if (Test-Path $newApp) { Remove-Item $newApp -Recurse -Force }
+  Move-Item $src $newApp
   Write-Host "  Installing what Kip needs (this is the slow part)..."
-  Push-Location $src
+  Push-Location $newApp
   & (Join-Path $nodeDir 'npm.cmd') ci --omit=dev --no-audit --no-fund --loglevel=error *> (Join-Path $tmp 'npm.log')
   $ok = $LASTEXITCODE -eq 0
   Pop-Location
-  if (-not $ok) { Get-Content (Join-Path $tmp 'npm.log'); Fail "installing Kip's parts didn't work (details above)." }
-  $appDir = Join-Path $KipDir 'app'
+  if (-not $ok) { Get-Content (Join-Path $tmp 'npm.log'); Remove-Item $newApp -Recurse -Force -ErrorAction SilentlyContinue; Fail "installing Kip's parts didn't work (details above)." }
   if (Test-Path $appDir) { Remove-Item $appDir -Recurse -Force }
-  Move-Item $src $appDir
+  Rename-Item $newApp 'app'
 
   # ---- 3. The kip command, shortcuts and your folder ----
   $binDir = Join-Path $KipDir 'bin'

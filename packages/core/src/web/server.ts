@@ -113,7 +113,7 @@ export function createServer(kip: Kip, opts: ServerOptions) {
     failures.delete(addr);
     const exp = String(Date.now() + 12 * 3600_000);
     const n64 = Buffer.from(name).toString("base64url");
-    setCookie(c, "kip_session", `${n64}.${exp}.${sign(secret, `${n64}.${exp}`)}`, { httpOnly: true, sameSite: "Lax", path: "/", secure: c.req.url.startsWith("https") });
+    setCookie(c, "kip_session", `${n64}.${exp}.${sign(secret, `${n64}.${exp}`)}`, { httpOnly: true, sameSite: "Lax", path: "/", secure: c.req.url.startsWith("https") || process.env.KIP_HTTPS === "1" });
     kip.audit.log("person.signed_in", {}, { actor: `person:${name}` });
     return c.redirect("/");
   });

@@ -81,6 +81,7 @@ All of these go in `.env`. Restart Kip after changing it.
 | Keep sensitive work on your own computer | `KIP_LOCAL_MODEL_URL=` and `KIP_LOCAL_MODEL=` for any model server that speaks the Anthropic Messages API (for example Ollama or vLLM) |
 | Let Kip use the JSON API | `KIP_API_TOKEN=` (any long random text) |
 | Let other computers on your network reach Kip | `HOST=0.0.0.0` (only on a network you trust) |
+| Run Kip on a server behind HTTPS | `KIP_HTTPS=1`. See [Run Kip on your own cloud server](docs/CLOUD.md) |
 
 Without Sandboxes, Kip still does arithmetic with its built-in calculator; it
 just can't run programs. Developers can set `KIP_ALLOW_UNSAFE_LOCAL_EXEC=1` to

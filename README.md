@@ -69,6 +69,8 @@ use **Kip** in the Start menu. Setup takes a minute. It asks for:
    `~/Kip` or `%USERPROFILE%\Kip`). Put price sheets,
    policies, contracts and FAQs there as PDF, Word (.docx), text, Markdown, CSV
    or HTML files. Kip reads the folder each time it starts.
+5. **Whether to turn on the free plugins** for spreadsheets, documents and
+   invoices (see below).
 
 It saves your answers in two files: `.env` (password and keys, keep it
 private) and `kip.config.json` (everything else). You can run it again any time
@@ -91,6 +93,20 @@ to change them.
   document can't give Kip permission. Only the people who run the business can.
 * **Everything is on the record.** The **Activity** page shows every step and
   who approved what, and it can tell if the record was tampered with.
+
+## Free plugins
+
+Kip comes with free plugins for the everyday tools of a small business. Each
+one works only with the folder, mailbox or calendar you point it at, and
+anything that sends or changes something waits for your OK.
+
+* **Spreadsheets:** look things up in your Excel and CSV files, and add or change rows.
+* **Documents:** read PDF and Word files, fill in forms and templates, write new letters and reports.
+* **Invoices:** turn finished work into invoice PDFs, and keep track of what's paid and owed.
+* **Email:** read your inbox, save attachments, send emails and replies (Gmail, iCloud, Yahoo, Fastmail and most others).
+* **Calendar:** see your appointments, find open times, and book, move or cancel appointments.
+
+See [docs/PLUGINS.md](docs/PLUGINS.md) to set them up.
 
 ## Optional extras
 
@@ -123,9 +139,9 @@ and behind a gateway it sees the gateway's address, not the public one: the
 gateway must check that form posts come from its own site, then either pass the
 public `Host` through unchanged or drop the `Origin` header.
 
-**Email.** The open version doesn't connect to a mail server yet. When you
-approve an email, Kip puts it in the **Outbox**, ready to copy into your own
-email.
+**Email.** Kip's own `send_email` puts an approved email in the **Outbox**,
+ready to copy into your own email. To have Kip send it, turn on the
+[Email plugin](docs/PLUGINS.md#email).
 
 **Connecting your own software** (a CRM, a booking system, accounting): see
 [packages/integrations](packages/integrations/README.md). An integration is a
@@ -162,6 +178,7 @@ npm run dev  # restarts when you change code
 |---|---|
 | `packages/core` | The helper loop, Kip Check, data rules, approvals, activity log, Sandboxes runner, web app |
 | `packages/integrations` | Kit for building integrations as MCP servers, with an example |
+| `packages/plugins` | The free plugins: spreadsheets, documents, invoices, email, calendar |
 | `apps/kip` | The Kip server, `npm run setup` and `npm run demo` |
 | `docs/ARCHITECTURE.md` | How it works |
 

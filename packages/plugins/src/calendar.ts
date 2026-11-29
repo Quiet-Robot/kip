@@ -10,7 +10,7 @@
 //       "CALENDAR_WORK_HOURS": "Mon-Fri 08:00-17:00; Sat 09:00-12:00" } }
 //
 // Booking works with any CalDAV calendar that takes an app password (iCloud,
-// Fastmail, Nextcloud, Zoho and others; set CALENDAR_URL for ones not listed).
+// Fastmail, Nextcloud and others; set CALENDAR_URL for ones not listed).
 // Google and Outlook calendars can be added read-only, through their private
 // iCal address, in CALENDAR_ICS_URLS: Kip then counts them as busy time.
 //
@@ -26,8 +26,6 @@ import { formatLocal, localParts, parseHours, parseLocal, plainLocal } from "./l
 const SERVERS: Record<string, string> = {
   icloud: "https://caldav.icloud.com",
   fastmail: "https://caldav.fastmail.com/dav/calendars",
-  zoho: "https://calendar.zoho.com/caldav",
-  yahoo: "https://caldav.calendar.yahoo.com",
 };
 const env = (k: string, d = "") => process.env[k]?.trim() || d;
 const TZ = env("CALENDAR_TIMEZONE", Intl.DateTimeFormat().resolvedOptions().timeZone);

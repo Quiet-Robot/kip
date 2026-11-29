@@ -18,6 +18,7 @@ export interface IntegrationConfig {
   /** Start a local MCP server as a child process... */
   command?: string;
   args?: string[];
+  /** Settings for the integration. A value like "${EMAIL_PASSWORD}" is read from Kip's .env, so passwords stay out of the config file. */
   env?: Record<string, string>;
   /** ...or connect to one over HTTP. */
   url?: string;
@@ -42,6 +43,17 @@ const RISKS: Risk[] = ["read", "draft", "compute", "change", "outside", "money"]
 /** Must match KIP_META in packages/integrations. */
 const KIP_META = "quietrobot.com/kip";
 
+/** Swaps "${NAME}" values for Kip's own environment variables (from .env). A missing one fails loudly. */
+export function fromEnv(env: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(env).map(([k, v]) => {
+    const m = typeof v === "string" ? v.match(/^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/) : null;
+    if (!m) return [k, v];
+    const real = process.env[m[1]];
+    if (real === undefined) throw new Error(`${k} is set to \${${m[1]}}, but there's no ${m[1]} in .env.`);
+    return [k, real];
+  }));
+}
+
 /** How to start a bundled plugin: this Node, with tsx, from wherever Kip is installed. */
 export function bundledPluginCommand(use: string): { command: string; args: string[] } {
   if (!(BUNDLED_PLUGINS as readonly string[]).includes(use)) {
@@ -56,7 +68,7 @@ export async function loadIntegration(cfg: IntegrationConfig): Promise<LoadedInt
   const start = cfg.use ? bundledPluginCommand(cfg.use) : { command: cfg.command!, args: cfg.args ?? [] };
   const transport = cfg.url
     ? new StreamableHTTPClientTransport(new URL(cfg.url), { requestInit: { headers: cfg.headers ?? {} } })
-    : new StdioClientTransport({ ...start, env: { PATH: process.env.PATH ?? "", ...(cfg.env ?? {}) }, stderr: "pipe" });
+    : new StdioClientTransport({ ...start, env: { PATH: process.env.PATH ?? "", ...fromEnv(cfg.env ?? {}) }, stderr: "pipe" });
   await client.connect(transport);
   const listed = await client.listTools();
   const tools: Tool[] = listed.tools.map((t) => {

@@ -35,8 +35,10 @@ test("email: lists and reads without marking read, saves attachments, sends, rep
     mkdirSync(join(files, "Invoices"));
     writeFileSync(join(files, "Invoices", "INV-1001.pdf"), "%PDF-1.4 invoice");
     writeFileSync(join(files, "settings.txt"), "not for email");
+    // The password comes from Kip's .env, not the config file.
+    process.env.KIP_TEST_MAIL_PASSWORD = "app-pass";
     const p = await startPlugin("email", {
-      EMAIL_ADDRESS: "office@example.com", EMAIL_PASSWORD: "app-pass", EMAIL_FROM_NAME: "Test Plumbing Co",
+      EMAIL_ADDRESS: "office@example.com", EMAIL_PASSWORD: "${KIP_TEST_MAIL_PASSWORD}", EMAIL_FROM_NAME: "Test Plumbing Co",
       EMAIL_IMAP_HOST: "127.0.0.1", EMAIL_IMAP_PORT: "3143", EMAIL_SMTP_HOST: "127.0.0.1", EMAIL_SMTP_PORT: "3025", EMAIL_INSECURE_LOCAL: "1",
       EMAIL_ATTACH_FROM: join(files, "Invoices"), EMAIL_SAVE_ATTACHMENTS_TO: join(files, "From email"),
     });

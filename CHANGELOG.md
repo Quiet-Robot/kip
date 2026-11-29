@@ -5,6 +5,11 @@ All notable changes to Kip are listed here. Kip follows
 
 ## Unreleased
 
+- **Cheaper Kip Check.** Each check now costs about 40% less on Claude Haiku
+  (about $0.12 per 1,000 checks, down from about $0.20), with the same
+  answers on the test sets. The fixed part of the prompt is cached, the action
+  is sent compactly, answers are shorter and capped, and the reviewer gets the
+  same treatment. Kip's own conversation turns are cached too.
 - **Command rules.** A logic rule can now test the commands an action runs,
   like `{"command": ["git", ["push", "pull"]]}`, to say which commands always
   run, always ask, or are refused. A line with several commands is read the

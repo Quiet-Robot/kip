@@ -22,6 +22,8 @@ await defineIntegration({
     action({
       name: "assign_driver",
       description: "Assign a driver to a load.",
+      risk: "change",                       // Kip's risk level (config can override)
+      label: "Assign {driver} to load {load_number}",
       input: { load_number: z.string(), driver: z.string() },
       handler: async (a) => api.post(`/loads/${a.load_number}/driver`, a),
     }),
@@ -29,7 +31,8 @@ await defineIntegration({
 }).serveStdio();
 ```
 
-Then list it in `kip.config.json`:
+Then list it in `kip.config.json` (`risk` and `labels` here override what
+the integration suggests):
 
 ```json
 {
@@ -44,13 +47,17 @@ Then list it in `kip.config.json`:
 
 **Risk levels:** `read` (never asks), `draft`, `compute`, `change` (checked
 against what the owner asked), `outside` (checked, and always asks in
-scheduled work), `money` (always asks). Actions not listed default to
-`outside`, so a new integration starts cautious.
+scheduled work), `money` (always asks). An action's risk comes from the
+config, then from the action's own `risk`, then `read` if it's `readOnly`, and
+otherwise `outside`, so a new integration starts cautious.
 
 **Labels** are what the owner sees on the approval card. Write them in plain
 words.
 
 Keep secrets in the integration's `env`, never in what it returns: anything an
-action returns goes back to the AI model.
+action returns goes back to the AI model. Write a password as `"${NAME}"` in
+`env` and Kip reads it from `.env`, so it stays out of `kip.config.json`.
 
-See `examples/crm/server.ts` for a working example.
+For working examples, see `examples/crm/server.ts` and Kip's free plugins in
+[`packages/plugins`](../plugins/README.md).
+

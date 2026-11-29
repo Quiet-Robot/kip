@@ -11,6 +11,12 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { z, ZodRawShape } from "zod";
 
+/** Kip's risk levels (see the README). */
+export type Risk = "read" | "draft" | "compute" | "change" | "outside" | "money";
+
+/** Where an action's suggested risk and label travel in its MCP tool listing. */
+export const KIP_META = "quietrobot.com/kip";
+
 export interface Action<S extends ZodRawShape> {
   name: string;
   description: string;
@@ -19,6 +25,14 @@ export interface Action<S extends ZodRawShape> {
   readOnly?: boolean;
   /** true: removes or overwrites data. Hint for Kip's setup; it still checks every call. */
   destructive?: boolean;
+  /**
+   * Kip's risk level for this action, used when the business's config doesn't
+   * set one. Leave it out and Kip uses "read" for readOnly actions and
+   * "outside" (the most careful choice short of "money") for everything else.
+   */
+  risk?: Risk;
+  /** Plain words for the approval card, with {arg} placeholders, e.g. "Add a row to {file}". */
+  label?: string;
   handler(args: z.infer<z.ZodObject<S>>): Promise<string | object> | string | object;
 }
 
@@ -41,6 +55,7 @@ export function defineIntegration(spec: IntegrationSpec) {
       description: a.description,
       inputSchema: a.input,
       annotations: { readOnlyHint: !!a.readOnly, destructiveHint: !!a.destructive },
+      ...(a.risk || a.label ? { _meta: { [KIP_META]: { ...(a.risk ? { risk: a.risk } : {}), ...(a.label ? { label: a.label } : {}) } } } : {}),
     }, async (args: Record<string, unknown>) => {
       try {
         const out = await a.handler(args as never);

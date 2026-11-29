@@ -1,0 +1,26 @@
+{
+  "name": "@quietrobot/kip-plugins",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Free plugins for Kip: spreadsheets, invoices, calendar and inbox. Each is a small MCP server that Kip starts and checks like any integration.",
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@quietrobot/kip-integrations": "0.1.0",
+    "docx": "^9.16.2",
+    "docxtemplater": "^3.71.1",
+    "exceljs": "^4.4.0",
+    "imapflow": "^2.12.2",
+    "mailparser": "^3.15.0",
+    "mammoth": "^1.13.0",
+    "node-ical": "^0.27.7",
+    "nodemailer": "^10.6.1",
+    "pdf-lib": "^1.17.1",
+    "pizzip": "^3.3.0",
+    "tsdav": "^2.5.1",
+    "unpdf": "^2.2.3",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/nodemailer": "^8.0.2"
+  }
+}

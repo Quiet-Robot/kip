@@ -480,6 +480,7 @@ test("web app: password guessing is slowed down, and pages carry security header
     const page = await app.request("/login");
     assert.match(page.headers.get("content-security-policy") ?? "", /script-src 'none'/);
     assert.equal(page.headers.get("x-frame-options"), "SAMEORIGIN");
+    assert.equal(page.headers.get("cache-control"), "private, no-store", "no cache may keep a page for the next visitor");
   } finally { await kip.close(); }
 });
 

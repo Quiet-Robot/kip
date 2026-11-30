@@ -58,6 +58,12 @@ Keep secrets in the integration's `env`, never in what it returns: anything an
 action returns goes back to the AI model. Write a password as `"${NAME}"` in
 `env` and Kip reads it from `.env`, so it stays out of `kip.config.json`.
 
+**Manifest.** To share an integration, add a `kip-integration.json` that lists
+every action and what it reads, writes and sends, the websites it contacts
+and the settings it needs. Kip loads only the listed actions and can run the
+integration in a Sandbox. See [Building for Kip](../../docs/BUILDING.md) and
+the [starter template](../../templates/integration-starter).
+
 For working examples, see `examples/crm/server.ts` and Kip's free plugins in
 [`packages/plugins`](../plugins/README.md).
 

@@ -1,0 +1,23 @@
+{
+  "name": "supplier",
+  "version": "0.1.0",
+  "description": "Look up parts and prices from your supplier, and hold parts for a job.",
+  "author": "Your name",
+  "license": "Apache-2.0",
+  "network": [],
+  "secrets": [],
+  "settings": [],
+  "files": ["dist"],
+  "start": "node dist/server.mjs",
+  "actions": {
+    "find_part": {
+      "risk": "read",
+      "reads": ["your supplier's parts catalog"]
+    },
+    "reserve_part": {
+      "risk": "change",
+      "label": "Hold {quantity} x {part} for {job}",
+      "writes": ["part holds at your supplier"]
+    }
+  }
+}

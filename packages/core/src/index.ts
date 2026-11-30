@@ -11,7 +11,10 @@ export { QuietRobotSandboxes, LocalDevRunner, sandboxFromEnv, type SandboxRunner
 export { askKip, toolAllowed, type Job, type JobInput } from "./jobs.ts";
 export { builtinTools, indexFolder, addDocument, type Mailer } from "./tools/builtin.ts";
 export { defineTool, str, clip, type Tool, type Risk, type ToolContext } from "./tools/types.ts";
-export { loadIntegration, type IntegrationConfig } from "./integrations.ts";
+export { loadIntegration, type IntegrationConfig, type LoadedIntegration } from "./integrations.ts";
+export { parseManifest, readManifest, resolveRisk, stricter, manifestSchema, ManifestError, RISK_ORDER, type IntegrationManifest, type ManifestAction } from "./manifest.ts";
+export { SandboxesIntegrationRunner, LocalIntegrationRunner, integrationRunnerFromEnv, collectFiles, type IntegrationRunner, type IntegrationExec } from "./integration-sandbox.ts";
+export { parseJobFile, loadJobFiles, JobFileError } from "./jobfiles.ts";
 export { and, or, not, evaluate, guard, allows, checkExamples, leanOf, describe as describeLogic, describeRule, validateRules, toNumber, RuleError, type Truth, type Expr, type Lean, type LogicRule, type RuleExample, type Facts } from "./logic.ts";
 export { splitShell, commandsOf, startsWithPattern, type CommandPattern, type Commands } from "./commands.ts";
 export {

@@ -5,6 +5,15 @@ All notable changes to Kip are listed here. Kip follows
 
 ## Unreleased
 
+- **The AI model page.** Pick Kip's model in a few clicks: choose a provider,
+  paste a key, press Find models to list what your key can use, and Save. Save
+  makes a real test call first and only switches if the model answers and uses
+  tools; Kip changes over from its next step, with no restart. Kip Check can
+  use the same model or another one, on any provider. Keys are stored
+  encrypted with `KIP_SECRET`, never shown again (only their last four
+  characters), and kept out of the activity record. `KIP_MODELS_MANAGED=1`
+  makes the page read-only. New `.env` shortcuts: `KIP_MODEL_BASE_URL`,
+  `KIP_MODEL_API_KEY` and `KIP_CHECKER_MODEL`.
 - **Answers show up as Kip writes them.** A run's page now gets live updates
   (server-sent events) instead of reloading every 5 seconds, and Kip streams
   Claude's answer word by word. In a test with a 2.2 second answer, the first

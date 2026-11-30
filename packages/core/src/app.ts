@@ -12,6 +12,7 @@ import { Engine } from "./engine.ts";
 import { loadIntegration, type IntegrationConfig, type LoadedIntegration } from "./integrations.ts";
 import { askKip, type Job } from "./jobs.ts";
 import { Models, type ModelConfig, type RouteConfig } from "./models.ts";
+import { KeyStore, PICKER_PROVIDERS, isLocalProvider, keyFingerprint, keyName, loadSaved, storeSaved, toModelConfig, type ModelChoice, type SavedModels } from "./modelsettings.ts";
 import { backendReady, keyEnvName, ModelConfigError, providerId, type BackendConfig } from "./providers.ts";
 import { sandboxFromEnv, type SandboxRunner } from "./sandbox.ts";
 import { DecisionShare, shareFromEnv, type ShareConfig } from "./sharing.ts";
@@ -59,10 +60,30 @@ export interface Kip {
   rules: DataRules;
   models: Models;
   integrations: LoadedIntegration[];
+  /** The AI model page: what's saved, and changing it. */
+  modelSettings: ModelSettings;
   /** The owner's choice for one action on the Rules page. Saved, logged, and used from the next check on. */
   setToolMode(tool: string, mode: ToolMode, by: string): { ok: boolean; message: string };
   tick(): Promise<void>;
   close(): Promise<void>;
+}
+
+export interface ModelSettings {
+  /** Set by a host that manages this Kip's AI (KIP_MODELS_MANAGED=1); the page is then read-only. */
+  managed: boolean;
+  /** False when KIP_SECRET isn't set, so keys can't be saved. */
+  canSaveKeys: boolean;
+  /** Why a saved choice couldn't be used at start, if it couldn't. */
+  problem: string | null;
+  saved(): SavedModels | null;
+  /** Whether a key is saved for this choice, as "…abcd" (never more), or null. */
+  keyHint(c: Pick<ModelChoice, "provider" | "baseURL">): string | null;
+  /** A saved key, for a test call made from the page. Never sent to the browser. */
+  keyFor(c: Pick<ModelChoice, "provider" | "baseURL">): string | null;
+  /** Saves and switches to a choice. `newKeys` are keys typed just now, by keyName. */
+  apply(choice: Pick<SavedModels, "worker" | "checker">, newKeys: Record<string, string>, by: string): { ok: boolean; message: string };
+  /** Forgets the saved choice and goes back to kip.config.json. Saved keys stay. */
+  reset(by: string): { ok: boolean; message: string };
 }
 
 export function loadConfig(path: string): KipConfig {
@@ -72,8 +93,16 @@ export function loadConfig(path: string): KipConfig {
   raw.models ??= {};
   const env = process.env;
   // Quick setup from .env alone: KIP_MODEL_PROVIDER=xai and KIP_MODEL=grok-4, say.
+  // A host can also give the address and key (a hosted Kip gets its gateway's, never a real key).
   if (env.KIP_MODEL_PROVIDER || env.KIP_MODEL) {
-    raw.models.cloud = { ...(raw.models.cloud ?? {}), ...(env.KIP_MODEL_PROVIDER ? { provider: env.KIP_MODEL_PROVIDER } : {}), ...(env.KIP_MODEL ? { model: env.KIP_MODEL } : {}) };
+    raw.models.cloud = {
+      ...(raw.models.cloud ?? {}),
+      ...(env.KIP_MODEL_PROVIDER ? { provider: env.KIP_MODEL_PROVIDER } : {}),
+      ...(env.KIP_MODEL ? { model: env.KIP_MODEL } : {}),
+      ...(env.KIP_MODEL_BASE_URL ? { baseURL: env.KIP_MODEL_BASE_URL } : {}),
+      ...(env.KIP_MODEL_API_KEY ? { apiKeyEnv: "KIP_MODEL_API_KEY" } : {}),
+      ...(env.KIP_CHECKER_MODEL ? { deciderModel: env.KIP_CHECKER_MODEL } : {}),
+    };
   }
   const cloud = raw.models.cloud as RouteConfig | undefined;
   if (providerId(cloud?.provider) === "anthropic") {
@@ -96,12 +125,31 @@ export async function createKip(config: KipConfig, opts: { jobs?: Job[]; extraTo
   /** Used instead of the reviewer policy.reviewer describes, when policy.reviewer is on (a plugin's private model, say). */
   reviewer?: Reviewer; fast?: FastChecker;
   /** Watch the documents folder for changes (on by default). Off, changes are still picked up on each tick. */
-  watchDocuments?: boolean } = {}): Promise<Kip> {
+  watchDocuments?: boolean;
+  /** Encrypts saved API keys (default KIP_SECRET). */
+  secret?: string } = {}): Promise<Kip> {
   const dataDir = resolve(config.dataDir ?? "./data");
   const db = openDb(opts.dbPath ?? resolve(dataDir, "kip.db"));
   const audit = new Audit(db);
   const rules = new DataRules(config.dataRules ?? DEFAULT_RULES);
-  const models = new Models(config.models ?? {});
+  // The AI model page's choice, when one was saved, replaces the config file's.
+  // A hosted Kip's models are managed outside it (KIP_MODELS_MANAGED=1).
+  const managed = process.env.KIP_MODELS_MANAGED === "1";
+  const keys = new KeyStore(db, opts.secret ?? process.env.KIP_SECRET ?? undefined);
+  const fileModels = config.models ?? {};
+  const keyOf = (fresh: Record<string, string> = {}) => (c: ModelChoice) => fresh[keyName(c)] ?? keys.get(keyName(c));
+  let models = new Models(fileModels);
+  let savedProblem: string | null = null;
+  const savedAtStart = managed ? null : loadSaved(db);
+  if (savedAtStart) {
+    try {
+      const missing = [savedAtStart.worker, savedAtStart.checker].filter((c): c is ModelChoice => !!c && PICKER_PROVIDERS.find((p) => p.id === providerId(c.provider))?.needsKey === true && !keys.get(keyName(c)));
+      if (missing.length) throw new Error(keys.ready ? "A saved API key can't be read. KIP_SECRET in .env may have changed. Enter the key again on the AI model page." : "KIP_SECRET isn't set in .env, so saved API keys can't be read. Run kip setup, then enter the key again on the AI model page.");
+      models = new Models(toModelConfig(savedAtStart, keyOf(), fileModels));
+    } catch (err) {
+      savedProblem = (err as Error).message;
+    }
+  }
   const contacts = () => {
     const rows = all<{ email: string | null; phone: string | null }>(db, "select email, phone from contacts where verified = 1");
     return { emails: rows.flatMap((r) => (r.email ? [r.email] : [])), phones: rows.flatMap((r) => (r.phone ? [r.phone] : [])) };
@@ -206,9 +254,53 @@ export async function createKip(config: KipConfig, opts: { jobs?: Job[]; extraTo
     }
   }
 
+  const modelSettings: ModelSettings = {
+    managed,
+    canSaveKeys: keys.ready,
+    get problem() { return savedProblem; },
+    saved: () => (managed ? null : loadSaved(db)),
+    keyHint: (c) => keys.hint(keyName(c as ModelChoice)),
+    keyFor: (c) => keys.get(keyName(c as ModelChoice)),
+    apply(choice, newKeys, by) {
+      if (managed) return { ok: false, message: "This Kip's AI is managed by your Quiet Robot account." };
+      if (Object.keys(newKeys).length && !keys.ready) return { ok: false, message: "Kip needs KIP_SECRET in .env to save keys safely. Run kip setup, which makes one, then restart Kip." };
+      const roles = [choice.worker, choice.checker].filter((c): c is ModelChoice => !!c);
+      for (const c of roles) {
+        const p = PICKER_PROVIDERS.find((x) => x.id === providerId(c.provider));
+        if (p?.needsKey && !newKeys[keyName(c)] && !keys.get(keyName(c))) return { ok: false, message: `Enter an API key for ${p.label}.` };
+      }
+      if (choice.checker && isLocalProvider(choice.worker.provider, choice.worker.baseURL) && !isLocalProvider(choice.checker.provider, choice.checker.baseURL)) {
+        return { ok: false, message: "When the main model runs on this computer, Kip Check's must too, so nothing leaves it. Pick a model on this computer for Kip Check, or \"the same as the main model\"." };
+      }
+      try {
+        models.reconfigure(toModelConfig(choice, keyOf(newKeys), fileModels));
+      } catch (err) {
+        return { ok: false, message: (err as Error).message };
+      }
+      for (const [name, value] of Object.entries(newKeys)) keys.set(name, value);
+      const saved: SavedModels = { worker: choice.worker, ...(choice.checker ? { checker: choice.checker } : {}), savedBy: by, savedAt: now() };
+      storeSaved(db, saved);
+      savedProblem = null;
+      audit.log("models.changed", {
+        worker: `${choice.worker.provider}:${choice.worker.model}`,
+        checker: choice.checker ? `${choice.checker.provider}:${choice.checker.model}` : "same",
+        newKeys: Object.keys(newKeys).map((n) => ({ for: n, fingerprint: keyFingerprint(newKeys[n]) })),
+      }, { actor: `person:${by}` });
+      return { ok: true, message: "Saved. Kip uses this from its next step." };
+    },
+    reset(by) {
+      if (managed) return { ok: false, message: "This Kip's AI is managed by your Quiet Robot account." };
+      try { models.reconfigure(fileModels); } catch (err) { return { ok: false, message: (err as Error).message }; }
+      run(db, "delete from settings where key = 'models'");
+      savedProblem = null;
+      audit.log("models.changed", { worker: "from kip.config.json" }, { actor: `person:${by}` });
+      return { ok: true, message: "Kip is back to the models in kip.config.json." };
+    },
+  };
+
   engine.resumeAll();
   return {
-    config, db, audit, engine, checker, decider: new Decider(models, rules, checker.policy.threshold), share, rules, models, integrations, tick, setToolMode,
+    config, db, audit, engine, checker, decider: new Decider(models, rules, checker.policy.threshold), share, rules, models, integrations, tick, setToolMode, modelSettings,
     async close() {
       clearTimeout(debounce);
       watcher?.close();

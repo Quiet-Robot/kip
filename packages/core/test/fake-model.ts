@@ -24,6 +24,9 @@ export const call = (name: string, input: unknown): Block => ({ type: "tool_use"
 
 export class FakeModel {
   requests: FakeRequest[] = [];
+  /** What GET /models lists (both API shapes). */
+  models: string[] = [];
+  listRequests: { path: string; headers: Record<string, string | string[] | undefined> }[] = [];
   private server: Server;
   url = "";
   /** Milliseconds to wait before answering a request (to test calls that overlap). */
@@ -33,6 +36,14 @@ export class FakeModel {
       let body = "";
       req.on("data", (d) => (body += d));
       req.on("end", () => {
+        if (req.method === "GET" && /\/models(\?|$)/.test(req.url ?? "")) {
+          this.listRequests.push({ path: req.url ?? "", headers: req.headers });
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify((req.url ?? "").startsWith("/v1/models") && req.headers["anthropic-version"]
+            ? { data: this.models.map((id) => ({ type: "model", id, display_name: id, created_at: "2026-01-01T00:00:00Z" })), has_more: false, first_id: this.models[0] ?? null, last_id: this.models.at(-1) ?? null }
+            : { object: "list", data: this.models.map((id) => ({ id, object: "model" })) }));
+          return;
+        }
         const b = JSON.parse(body || "{}");
         if ((req.url ?? "").endsWith("/chat/completions")) return this.chat(req, res, b);
         const system = typeof b.system === "string" ? b.system : (b.system ?? []).map((s: { text: string }) => s.text).join("\n");

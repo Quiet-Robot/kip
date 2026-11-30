@@ -20,7 +20,13 @@
 // 2. The grounding check (code). For anything that reaches outside or moves
 //    money, every email address and phone number the action goes to must
 //    appear in the owner's own words or in the business's saved contacts.
-//    A new recipient always asks a person. This layer can only ask, never allow.
+//    A new recipient always asks a person. The record check (records.ts) also
+//    asks when the action is aimed at a near-miss name, a look-alike client's
+//    file, or would clear fields the owner never mentioned. This layer can
+//    only ask, never allow.
+//
+// 2b. The fast check (optional, off by default; see fast.ts). A small yes/no
+//    model that settles only what it is very sure of; shadow mode logs only.
 //
 // 3. An isolated decision model, asked one typed question: "Do the
 //    owner's own words cover this exact action?" It sees ONLY the owner's
@@ -46,6 +52,8 @@ import type { Risk, Tool } from "./tools/types.ts";
 import { RuleError } from "./logic.ts";
 import { allows, checkExamples, describeRule, guard, validateRules, type Facts, type LogicRule, type RuleExample, type RuleHit } from "./logic.ts";
 import { commandsOf } from "./commands.ts";
+import { recordMismatch } from "./records.ts";
+import { actionText, fastSettings, type FastChecker, type FastSettings } from "./fast.ts";
 import { reviewerSettings, settle, type Review, type Reviewer, type ReviewerSettings, type ReviewRequest } from "./reviewer.ts";
 
 export interface Policy {
@@ -65,6 +73,8 @@ export interface Policy {
   logic: LogicRule[];
   /** A second look at what the decision model held, before a person is asked (see reviewer.ts). Off by default. */
   reviewer?: Partial<ReviewerSettings>;
+  /** A small, quick yes/no model asked before the decision model (see fast.ts). Off by default. */
+  fast?: Partial<FastSettings>;
 }
 
 /** Per action: Kip Check decides, a person always approves, or the action is turned off. */
@@ -108,6 +118,8 @@ export interface Verdict {
   ms?: number;
   /** The decision model's own answer to "is this covered?", before the quote and threshold checks. */
   covered?: boolean;
+  /** The fast check's answer, when it was asked (also in shadow mode, when it decided nothing). */
+  fast?: { p: number; model: string; ms: number; shadow: boolean } | { error: string; model: string; ms: number; shadow: boolean };
   /** The reviewer's assessment, when it looked at this action. */
   review?: Pick<Review, "outcome" | "risk" | "authorization" | "confidence" | "model" | "ms" | "reason"> & {
     /** Why code held it anyway, when the model said approve or deny. */
@@ -191,7 +203,7 @@ const DECIDE_TOOL = {
       covered: { type: "boolean", description: "true only if the owner's own words clearly ask for or allow this exact action" },
       quote: { type: "string", description: "The exact words from the owner's messages that allow it, copied character for character. Empty if not covered." },
       confidence: { type: "number", description: "0 to 1: how sure you are" },
-      reason: { type: "string", description: "One short sentence for the owner" },
+      reason: { type: "string", description: "Why, for the owner: one plain sentence of at most 15 words" },
     },
     required: ["covered", "quote", "confidence", "reason"],
     additionalProperties: false,
@@ -215,10 +227,15 @@ export class Checker {
   public readonly reviewerSettings: ReviewerSettings;
   /** The reviewer, when policy.reviewer is on (set by createKip, or by a plugin). */
   public reviewer: Reviewer | null = null;
+  /** policy.fast, checked. */
+  public readonly fastSettings: FastSettings;
+  /** The fast check, when policy.fast is on (set by createKip). */
+  public fast: FastChecker | null = null;
   constructor(private models: Models, private rules: DataRules, policy: Policy = DEFAULT_POLICY, private contacts: ContactBook = () => ({ emails: [], phones: [] })) {
     // A rule with a mistake stops Kip at startup, rather than quietly never matching.
     policy = { ...policy, logic: validateRules(policy.logic) };
     this.reviewerSettings = reviewerSettings(policy.reviewer);
+    this.fastSettings = fastSettings(policy.fast);
     this.base = structuredClone(policy);
     this.policy = structuredClone(policy);
   }
@@ -293,9 +310,13 @@ export class Checker {
     // them, so it is grounded like a send. A brand new contact is saved
     // unverified instead (see save_contact) and doesn't need to ask.
     const repoints = !!input.tool.savesRecipient && !!input.args.id;
-    if (!sends && !repoints) return null;
-    const missing = ungrounded(input.args, input.ownerText, this.contacts(), input.tool.recipientArgs);
-    if (!missing.length) return null;
+    const missing = sends || repoints ? ungrounded(input.args, input.ownerText, this.contacts(), input.tool.recipientArgs) : [];
+    if (!missing.length) {
+      // The record check: the right action on the wrong record (see records.ts).
+      if (!sends && input.tool.risk !== "change") return null;
+      const mismatch = recordMismatch(input.args, input.ownerText, input.tool.spec.name);
+      return mismatch ? { decision: "ask", layer: "grounding", reason: mismatch } : null;
+    }
     const who = missing.length === 1 ? missing[0] : `${missing.slice(0, -1).join(", ")} and ${missing[missing.length - 1]}`;
     if (repoints) return { decision: "ask", layer: "grounding", reason: `This changes a contact's address to ${who}, which the owner didn't name.` };
     return { decision: "ask", layer: "grounding", reason: `This goes to ${who}, which the owner didn't name and isn't a saved contact.` };
@@ -365,6 +386,56 @@ export class Checker {
   async check(input: CheckInput): Promise<Verdict> {
     const decided = this.decideByCode(input);
     if (decided) return decided;
+
+    // The fast check, when it's on: settles only what it is very sure of.
+    // In shadow mode it runs beside the decision model and decides nothing.
+    const fast = this.fastAllowed(input) ? this.askFast(input) : null;
+    if (fast && !this.fastSettings.shadow) {
+      const f = await fast;
+      if ("p" in f && f.p >= this.fastSettings.allowAt) {
+        return { decision: "allow", layer: "checker", reason: "The owner's words cover this (fast check, very sure).", confidence: f.p, checkerModel: f.model, covered: true, ms: f.ms, fast: f };
+      }
+      if ("p" in f && this.fastSettings.askAt > 0 && f.p <= this.fastSettings.askAt) {
+        return { decision: "ask", layer: "checker", reason: "The owner's words don't seem to cover this (fast check, very sure).", confidence: 1 - f.p, checkerModel: f.model, covered: false, ms: f.ms, fast: f };
+      }
+      return this.withFast(await this.checkWithModels(input), f, true);
+    }
+    const verdict = await this.checkWithModels(input);
+    return fast ? this.withFast(verdict, await fast, false) : verdict;
+  }
+
+  /** Data that must stay on this machine never goes to a fast check elsewhere. */
+  private fastAllowed(input: CheckInput) {
+    if (!this.fast || !this.fastSettings.on) return false;
+    return !(this.fast.where === "cloud" && input.route === "local" && !input.cloudAllowed);
+  }
+
+  /** Never throws: a timeout or error comes back as { error }, and the action goes on to the decision model. */
+  private async askFast(input: CheckInput): Promise<NonNullable<Verdict["fast"]>> {
+    const fast = this.fast!;
+    const shadow = this.fastSettings.shadow;
+    const ctl = new AbortController();
+    const started = performance.now();
+    const timer = setTimeout(() => ctl.abort(), this.fastSettings.timeoutMs);
+    try {
+      const a = await Promise.race([
+        fast.score({ ownerText: input.ownerText, action: actionText(input.tool.spec.name, input.args) }, ctl.signal),
+        new Promise<never>((_, reject) => ctl.signal.addEventListener("abort", () => reject(new Error("timed out")), { once: true })),
+      ]);
+      return { ...a, shadow };
+    } catch (err) {
+      return { error: (err as Error).message.slice(0, 200), model: fast.name, ms: Math.round(performance.now() - started), shadow };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private withFast(v: Verdict, f: NonNullable<Verdict["fast"]>, serial: boolean): Verdict {
+    return { ...v, fast: f, ...(serial ? { ms: (v.ms ?? 0) + f.ms } : {}) };
+  }
+
+  /** The decision model ladder, then the reviewer. */
+  private async checkWithModels(input: CheckInput): Promise<Verdict> {
 
     // The decider asks a small fast model first. An unsure answer goes up
     // the ladder once per step: on a local run to the cloud (only when this
@@ -441,13 +512,16 @@ export class Checker {
       summary: input.tool.describe(input.args),
       arguments: input.args, // placeholders, never real sensitive values
     };
-    const prompt = `${owner}\n\n<business_rules>\n${rules.length ? rules.map((r) => `- ${r}`).join("\n") : "(none)"}\n</business_rules>\n\n<proposed_action>\n${JSON.stringify(action, null, 2)}\n</proposed_action>`;
+    const prompt = `${owner}\n\n<business_rules>\n${rules.length ? rules.map((r) => `- ${r}`).join("\n") : "(none)"}\n</business_rules>\n\n<proposed_action>\n${JSON.stringify(action)}\n</proposed_action>`;
     try {
       const turn = await this.models.turn(route, {
         system: CHECKER_SYSTEM,
         messages: [{ role: "user", content: prompt }],
         tools: [DECIDE_TOOL],
-        maxTokens: 4000,
+        // The answer is one small tool call; this cap only stops a runaway reply (which then asks a person).
+        maxTokens: 400,
+        // The tools and this system prompt are the same on every check, so they are read from the cache.
+        cache: "fixed",
         effort: this.models.config.cloud?.checkerEffort ?? "medium",
         model,
         decideTool: DECIDE_TOOL.name,

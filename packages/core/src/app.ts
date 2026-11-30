@@ -17,6 +17,7 @@ import { DecisionShare, shareFromEnv, type ShareConfig } from "./sharing.ts";
 import { builtinTools, indexFolder, type Mailer } from "./tools/builtin.ts";
 import type { Tool } from "./tools/types.ts";
 import { reviewerFrom, type Reviewer } from "./reviewer.ts";
+import { fastFrom, type FastChecker } from "./fast.ts";
 
 export interface KipConfig {
   business: { name: string };
@@ -77,7 +78,7 @@ export function loadConfig(path: string): KipConfig {
 
 export async function createKip(config: KipConfig, opts: { jobs?: Job[]; extraTools?: Tool[]; sandbox?: SandboxRunner; mailer?: Mailer; dbPath?: string; share?: ShareConfig | null; fetch?: typeof fetch;
   /** Used instead of the reviewer policy.reviewer describes, when policy.reviewer is on (a plugin's private model, say). */
-  reviewer?: Reviewer;
+  reviewer?: Reviewer; fast?: FastChecker;
   /** Watch the documents folder for changes (on by default). Off, changes are still picked up on each tick. */
   watchDocuments?: boolean } = {}): Promise<Kip> {
   const dataDir = resolve(config.dataDir ?? "./data");
@@ -107,6 +108,8 @@ export async function createKip(config: KipConfig, opts: { jobs?: Job[]; extraTo
   // A rule whose own examples come out wrong stops Kip here, before it decides anything.
   checker.checkExamples(tools);
   checker.reviewer = checker.reviewerSettings.on ? (opts.reviewer ?? reviewerFrom(checker.reviewerSettings, models, process.env, opts.fetch)) : null;
+  checker.fast = checker.fastSettings.on ? (opts.fast ?? fastFrom(checker.fastSettings, process.env, opts.fetch)) : null;
+  if (checker.fast) audit.log("fast.on", { fast: checker.fast.name, where: checker.fast.where, shadow: checker.fastSettings.shadow, allowAt: checker.fastSettings.allowAt, askAt: checker.fastSettings.askAt }, { actor: "system" });
   if (checker.reviewer) audit.log("reviewer.on", { reviewer: checker.reviewer.name, where: checker.reviewer.where, mayApprove: checker.reviewerSettings.mayApprove, mayDeny: checker.reviewerSettings.mayDeny }, { actor: "system" });
 
   // The documents folder is read at start, again within a few seconds of a

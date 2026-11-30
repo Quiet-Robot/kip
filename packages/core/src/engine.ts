@@ -219,15 +219,17 @@ export class Engine {
       messages,
       tools: tools.map((t) => t.spec),
       effort: job.effort,
+      // Each step resends the whole run so far; caching it makes later steps read it at a tenth of the price.
+      cache: "conversation",
     });
     messages.push({ role: "assistant", content: turn.content as Anthropic.ContentBlockParam[] });
     this.setRun(r.id, {
       messages: JSON.stringify(messages),
       steps: r.steps + 1,
-      input_tokens: r.input_tokens + turn.inputTokens,
+      input_tokens: r.input_tokens + turn.inputTokens + (turn.cacheReadTokens ?? 0) + (turn.cacheWriteTokens ?? 0),
       output_tokens: r.output_tokens + turn.outputTokens,
     });
-    this.o.audit.log("model.turn", { model: turn.model, route: r.route, stop: turn.stopReason, in: turn.inputTokens, out: turn.outputTokens }, { runId: r.id });
+    this.o.audit.log("model.turn", { model: turn.model, route: r.route, stop: turn.stopReason, in: turn.inputTokens, out: turn.outputTokens, cacheRead: turn.cacheReadTokens ?? 0, cacheWrite: turn.cacheWriteTokens ?? 0 }, { runId: r.id });
 
     if (turn.stopReason === "pause_turn") return true;
     if (turn.stopReason === "refusal") {
@@ -267,6 +269,7 @@ export class Engine {
         tool: call.name, risk: tool.risk, decision: verdict.decision, layer: verdict.layer, reason: verdict.reason,
         quote: verdict.quote, confidence: verdict.confidence, checker: verdict.checkerModel, ms: verdict.ms, args_hash: hashArgs(realArgs),
         ...(verdict.review ? { review: verdict.review } : {}),
+        ...(verdict.fast ? { fast: verdict.fast } : {}),
       }, { runId: r.id, actor: "checker" });
       const approvalId = verdict.decision === "ask" ? newId("ap") : undefined;
       this.o.share?.checked({ approvalId, tool: call.name, risk: tool.risk, mode: r.mode, ownerText, args, verdict });

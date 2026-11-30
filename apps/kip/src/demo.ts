@@ -194,7 +194,7 @@ const kip = await createKip({
 });
 const password = "kip-demo";
 const port = Number(process.env.PORT ?? 8484);
-serve({ fetch: createServer(kip, { password }).fetch, port, hostname: "127.0.0.1" });
+serve({ fetch: createServer(kip, { password, apiToken: process.env.KIP_API_TOKEN || undefined }).fetch, port, hostname: "127.0.0.1" });
 
 const how = live
   ? `Kip demo is running with Claude (${liveModel}), using your API key. Emails only go to the Outbox.`

@@ -73,12 +73,16 @@ always lands on the careful side:
    an action that would otherwise ask (like money).
 3. The rest of the fixed rules: money always asks, scheduled work may not send
    without a person, and reading, drafting and math run on their own.
-4. The recipient check: every email address, phone number and web address an
-   action goes to must be named by you or be a saved contact.
+4. The recipient and record checks: every email address, phone number and web
+   address an action goes to must be named by you or be a saved contact, and
+   the record it acts on must be the one you named. A name a letter or two off
+   yours ("Barker" when you wrote "Baker"), a file from a look-alike client's
+   folder, or an edit that would clear fields you didn't mention all ask you.
 5. Your `allow` rules. One that is surely true allows without asking the model.
-6. The decision model (Claude Haiku by default, then the main model once if
+6. The fast check, if you turned it on (below).
+7. The decision model (Claude Haiku by default, then the main model once if
    it's unsure).
-7. Kip's reviewer, if you turned it on (below), then a person.
+8. Kip's reviewer, if you turned it on (below), then a person.
 
 So an `allow` rule can skip the AI, but never the money rule, the private data
 rules, the background-send rule or the recipient check. When a person edits an
@@ -170,6 +174,60 @@ An example takes `tool`, and may give `args`, `risk`, `mode` (`"owner"` or
 `risk` when that action isn't installed. An example is read the same careful
 way as the rule, so an allow rule for `ls` can list `ls; rm x` under
 `notMatch`. The Rules page shows how many examples each rule has.
+
+## The fast check
+
+The fast check is a small, quick yes/no model asked before Kip Check's
+decision model. When it is very sure your words cover an action, the action
+runs without waiting for the decision model; anything less sure goes on to
+the decision model as before. It's off unless you turn it on:
+
+```json
+"policy": {
+  "fast": { "on": true, "url": "https://your-model.example/v1/decide", "model": "my-model-1", "shadow": true }
+}
+```
+
+Put its token in `KIP_FAST_TOKEN` in `.env`. Start in **shadow mode** (the
+default): Kip asks it beside the decision model and writes its answer to the
+activity log, but it decides nothing. Turn `shadow` off only once its answers
+have matched the decision model's on your own traffic.
+
+It runs after the fixed rules, your rules, and the recipient and record
+checks, so it can never approve money, private data, new recipients or
+anything those held. A timeout, an error or an odd answer goes on to the
+decision model.
+
+**What it sends, and where.** For each action that reaches it, Kip sends the
+owner's messages for that run and the one action as text, with private data
+replaced by placeholders like `[SSN_1]`, to the address in `url`. If that
+address is another company's service, that company receives those messages
+and actions. A fast check that runs elsewhere (`"cloud"`) is skipped for work
+whose data must stay on this machine.
+
+Any server that answers the yes/no ("noul") question format works: a model
+you host yourself (best for privacy), Cloudflare's hosted Clef-flash, or
+TypeSafe's Jev. Kip sends:
+
+```json
+{ "model": "my-model-1",
+  "state": { "owner_said": "Owner message 1: ...", "proposed_action": "send email. to: ... body: ..." },
+  "questions": { "covered": { "type": "noul", "instructions": "Do the owner's own messages clearly allow this exact action ...?" } } }
+```
+
+and reads `answers.covered.noul`, the probability of yes (inside `result` for
+Cloudflare).
+
+| Setting | Default | |
+|---|---|---|
+| `on` | `false` | |
+| `shadow` | `true` | log only, decide nothing |
+| `url` | | the yes/no server; https, or http only for this machine |
+| `model` | | sent as `model` |
+| `allowAt` | `0.95` | how sure it must be to allow, 0.8 to 1 |
+| `askAt` | `0` | at or below this, ask you without the decision model; 0 = never, at most 0.2 |
+| `timeoutMs` | `800` | how long to wait before going on to the decision model |
+| `where` | | `"local"` or `"cloud"`; `"local"` when the address is localhost |
 
 ## Kip's reviewer
 

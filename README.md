@@ -120,7 +120,9 @@ to change them.
 ## Which AI models Kip uses, and where your data goes
 
 Kip is open source and isn't locked to one AI company. Bring any model, and
-Kip's approvals and checks work the same way on it. It works with:
+Kip's approvals and checks work the same way on it. To switch, open **AI model**
+in Kip's menu, pick a provider, paste a key and press Save: Kip tests the model
+first and stores the key encrypted. It works with:
 
 * **Claude, through your own Anthropic account.** This is the default. Kip uses
   Claude Haiku for both the work and Kip Check, and you can set `model` in

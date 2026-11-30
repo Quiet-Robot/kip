@@ -83,6 +83,7 @@ h1{font-size:28px;letter-spacing:-.02em;margin:8px 0 4px}
 h2{font-size:18px;margin:28px 0 10px}
 p.lead{color:var(--muted);margin:0 0 20px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin:10px 0}
+.card>h2:first-child{margin-top:2px}
 .card.ask{border-left:5px solid var(--signal)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
 .job{display:block;text-decoration:none;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
@@ -130,7 +131,7 @@ const LOGO = raw(`<svg viewBox="0 0 32 32" aria-hidden="true"><line x1="16" y1="
 export function page(opts: { title: string; active?: string; user?: string; waiting?: number; refresh?: number; business: string }, body: Html) {
   const nav = [
     ["/", "Home"], ["/approvals", "Needs your OK"], ["/runs", "Work"], ["/outbox", "Outbox"],
-    ["/contacts", "Contacts"], ["/notes", "Notes"], ["/rules", "Rules"], ["/activity", "Activity"],
+    ["/contacts", "Contacts"], ["/notes", "Notes"], ["/rules", "Rules"], ["/settings/ai", "AI model"], ["/activity", "Activity"],
   ];
   return html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${opts.title} · Kip</title>${opts.refresh ? raw(`<meta http-equiv="refresh" content="${opts.refresh}">`) : ""}<style>${raw(CSS)}</style></head>

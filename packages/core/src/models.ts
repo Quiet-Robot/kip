@@ -112,12 +112,27 @@ interface Backend {
 export class Models {
   private backends = new Map<string, Backend>();
 
-  constructor(public config: ModelConfig, env: Record<string, string | undefined> = process.env) {
+  constructor(public config: ModelConfig, private env: Record<string, string | undefined> = process.env) {
+    this.backends = Models.build(config, env);
+  }
+
+  /**
+   * Switches to another set of models in place (the AI model page does this),
+   * so the engine, Kip Check and Kip Decide all use it from their next call.
+   * Throws a ModelConfigError and changes nothing when the new set is wrong.
+   */
+  reconfigure(config: ModelConfig) {
+    this.backends = Models.build(config, this.env);
+    this.config = config;
+  }
+
+  private static build(config: ModelConfig, env: Record<string, string | undefined>) {
+    const backends = new Map<string, Backend>();
     for (const route of ["cloud", "local"] as const) {
       const rc = config[route];
       if (!rc) continue;
       const worker = makeBackend(route, "worker", rc, env);
-      this.backends.set(`${route}:worker`, worker);
+      backends.set(`${route}:worker`, worker);
       // Kip Check: its own provider when `checker` names one, else the worker's client with the decider model.
       const cc = rc.checker;
       const sameProvider = !cc || !cc.provider || providerId(cc.provider) === worker.provider;
@@ -125,12 +140,13 @@ export class Models {
         const merged: RouteConfig = sameProvider
           ? { ...rc, ...cc, checker: undefined, model: cc.model ?? rc.deciderModel ?? defaultDecider(route, worker) }
           : { ...cc, model: cc.model };
-        this.backends.set(`${route}:checker`, makeBackend(route, "checker", merged, env));
+        backends.set(`${route}:checker`, makeBackend(route, "checker", merged, env));
       } else {
         const model = cc?.model ?? rc.deciderModel ?? defaultDecider(route, worker);
-        this.backends.set(`${route}:checker`, { ...worker, model, key: `${worker.key.replace(/#[^#]*$/, "")}#${model}` });
+        backends.set(`${route}:checker`, { ...worker, model, key: `${worker.key.replace(/#[^#]*$/, "")}#${model}` });
       }
     }
+    return backends;
   }
 
   has(route: Route) {

@@ -21,6 +21,33 @@ works with:
 | LM Studio, on this computer | `lmstudio` | none |
 | Anything else that speaks the OpenAI Chat Completions API | `openai-compatible`, with `baseURL` | `apiKeyEnv` names it |
 
+## Pick one in a few clicks
+
+Open Kip, go to **AI model** in the top menu, and:
+
+1. Pick a provider and paste its API key.
+2. Press **Find models**. Kip asks the provider which models your key can use
+   and lists the ones that can chat, with a sensible one already picked.
+3. Choose who does Kip Check: the same model, or a different one (a small,
+   fast model is enough, on the same provider or another one).
+4. Press **Save**. Kip first makes a real call that must use a tool, and only
+   switches if it works. Kip uses the new model from its next step; no restart.
+
+The key goes up once and never comes back to the page: afterwards the page
+shows only its last four characters. Kip stores it in its database encrypted
+with a key made from `KIP_SECRET` in `.env` (`kip setup` makes one), so the
+database alone can't be read for it. If `KIP_SECRET` changes, Kip says the saved
+key can't be read and goes back to the models in `kip.config.json` until you
+save it again. Each change is in the activity record with who made it (never
+the key). **Go back to the models in kip.config.json** on the same page undoes
+it.
+
+A choice saved on the page wins over `kip.config.json`. When someone else runs
+Kip for you (hosted Kip), the page shows the models but can't change them;
+`KIP_MODELS_MANAGED=1` sets that.
+
+## Or set it in the config file
+
 `kip setup` asks which one you want and writes the settings for you. To change
 it later, edit `models` in `kip.config.json` and restart Kip. Keys always go in
 `.env`, never in `kip.config.json`.
@@ -163,6 +190,11 @@ These go next to `provider` and `model`, on a route or inside `checker`:
 | `reasoningEffort` | `true` sends the job's effort as `reasoning_effort`. Only for models that take it (for example OpenAI's reasoning models); others reject it. |
 | `timeoutMs` | How long one call may take. Default 10 minutes. |
 | `effort`, `checkerEffort` | Claude only: how hard the worker and Kip Check think. |
+
+In `.env`, these set the hosted route without touching `kip.config.json`:
+`KIP_MODEL_PROVIDER`, `KIP_MODEL`, `KIP_MODEL_BASE_URL`, `KIP_MODEL_API_KEY`
+(the name of the variable that holds the key) and `KIP_CHECKER_MODEL` (Kip
+Check's model on the same provider).
 
 ## Good to know
 

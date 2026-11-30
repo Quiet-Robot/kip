@@ -6,7 +6,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { all, Audit, Checker, DataRules, DEFAULT_POLICY, Models, builtinTools, addDocument, createKip, recipientsOf, ungrounded, createServer, gatewaySignature, openDb, quoteIsGenuine, run as exec, type Kip, type Job, defineTool, NoulChecker, fastSettings, type FastChecker } from "../src/index.ts";
+import { all, Audit, Checker, DataRules, DEFAULT_POLICY, Models, builtinTools, addDocument, createKip, recipientsOf, ungrounded, createServer, gatewaySignature, openDb, quoteIsGenuine, run as exec, type Kip, type Job, defineTool, NoulChecker, fastSettings, fastPolicyFromEnv, type FastChecker, routerSettings } from "../src/index.ts";
 import { LIVE_SCRIPT, LIVE_SCRIPT_HASH } from "../src/web/html.ts";
 import { FakeModel, call, text, isChecker, turnNo, lastUser, type FakeRequest } from "./fake-model.ts";
 
@@ -754,7 +754,7 @@ test("Kip Check: Haiku answers first with a forced, strict decide call and think
   } finally { await kip.close(); await fake.stop(); }
 });
 
-test("Kip Check: an unsure Haiku answer goes to the main model once, then a person", async () => {
+test("Kip Check: an unsure Haiku answer goes to a stronger model once (Sonnet by default), then a person", async () => {
   const { fake, kip } = await makeKip((r) => {
     if (isChecker(r)) {
       if (r.body.model === "claude-haiku-5-5") return [call("decide", { covered: true, quote: "send it", confidence: 0.4, reason: "Not sure." })];
@@ -767,13 +767,40 @@ test("Kip Check: an unsure Haiku answer goes to the main model once, then a pers
     const r0 = await kip.engine.start({ jobId: "ask", input: { request: "Draft the quote for sara@acme.test, I'll send it" }, wait: true });
     const r = await waitFor(kip, r0.id);
     assert.equal(r.status, "waiting_approval");
-    assert.deepEqual(fake.checkerRequests().map((c) => c.body.model), ["claude-haiku-5-5", "claude-opus-5-5"]);
+    assert.deepEqual(fake.checkerRequests().map((c) => c.body.model), ["claude-haiku-5-5", "claude-sonnet-5-5"]);
     const ap = kip.db.prepare("select reason from approvals").get() as { reason: string };
     assert.match(ap.reason, /draft only/);
+    const check = kip.audit.list({ runId: r.id }).find((e) => e.action === "check")!;
+    assert.equal(check.detail.escalated, "claude-sonnet-5-5", "the audit log says which stronger model was asked");
   } finally { await kip.close(); await fake.stop(); }
 });
 
-test("Haiku by default: main turns skip the fallback beta, and an unsure Kip Check goes straight to a person", async () => {
+test("router: the stronger model has a monthly limit, then a person decides; a failing fast check is skipped for a while", async () => {
+  const script = (r: FakeRequest) => {
+    if (isChecker(r)) return [call("decide", { covered: true, quote: "send it", confidence: 0.4, reason: "Not sure." })];
+    if (turnNo(r) === 0) return [call("send_email", { to: "sara@acme.test", subject: "Quote", body: "$445" })];
+    return [text("Waiting.")];
+  };
+  let fastCalls = 0;
+  const down: FastChecker = { name: "yesno-1", where: "cloud", async score() { fastCalls++; throw new Error("offline"); } };
+  const { fake, kip } = await makeKip(script, { policy: { router: { escalateMonthly: 1 }, fast: { on: true, shadow: false, url: "https://yesno.example.test/v1/decide" } }, fast: down });
+  try {
+    for (let i = 0; i < 2; i++) {
+      const r0 = await kip.engine.start({ jobId: "ask", input: { request: "Draft the quote for sara@acme.test, I'll send it" }, wait: true });
+      assert.equal((await waitFor(kip, r0.id)).status, "waiting_approval");
+    }
+    assert.deepEqual(fake.checkerRequests().map((c) => c.body.model), ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"], "one Sonnet check this month, then a person");
+    assert.equal(kip.checker.escalations.used(), 1);
+    assert.equal(fastCalls, 1, "after the fast check failed, the next check didn't wait on it");
+  } finally { await kip.close(); await fake.stop(); }
+
+  assert.deepEqual(routerSettings(undefined), { escalateMonthly: 2000, fastPauseMs: 60000 });
+  assert.equal(routerSettings({ escalateModel: "" }).escalateModel, "", '"" turns the stronger model off');
+  assert.throws(() => routerSettings({ escalateMonthly: -1 }), /whole number/);
+  assert.throws(() => routerSettings({ bogus: 1 }), /unknown key/);
+});
+
+test("Haiku by default: main turns skip the fallback beta, and an unsure Kip Check asks Sonnet once, then a person", async () => {
   const fake = await new FakeModel((r) => {
     if (isChecker(r)) return [call("decide", { covered: true, quote: "send it", confidence: 0.4, reason: "Not sure." })];
     if (turnNo(r) === 0) return [call("send_email", { to: "sara@acme.test", subject: "Quote", body: "$445" })];
@@ -789,7 +816,7 @@ test("Haiku by default: main turns skip the fallback beta, and an unsure Kip Che
     assert.equal(h.body.model, "claude-haiku-5-5");
     assert.equal(h.headers["anthropic-beta"], undefined, "no fallback beta on Haiku");
     assert.equal(h.body.fallbacks, undefined);
-    assert.deepEqual(fake.checkerRequests().map((c) => c.body.model), ["claude-haiku-5-5"]);
+    assert.deepEqual(fake.checkerRequests().map((c) => c.body.model), ["claude-haiku-5-5", "claude-sonnet-5-5"]);
   } finally { await kip.close(); await fake.stop(); }
 });
 
@@ -932,17 +959,84 @@ test("fast check: settles only what it is very sure of, shadow mode decides noth
   assert.equal(fastSettings(undefined).on, false, "off by default");
 });
 
+test("fast check: a default from KIP_FAST_POLICY, deciding, and the fallback when it isn't sure can be a person", async () => {
+  const modelSays = (p: number | "fail", detail?: "held" | "ok"): FastChecker => ({
+    name: "yesno-1", where: "cloud",
+    async score() { if (p === "fail") throw new Error("down"); return { p, model: "yesno-1", ms: 3, ...(detail ? { detail } : {}) }; },
+  });
+  const script = (r: FakeRequest) => {
+    if (isChecker(r)) return [call("decide", { covered: true, quote: "send it to sara@acme.test", confidence: 0.97, reason: "Asked." })];
+    if (turnNo(r) === 0) return [call("send_email", { to: "sara@acme.test", subject: "Quote", body: "$445" })];
+    return [text("Done.")];
+  };
+  const run = async (fast: FastChecker, env: Record<string, string>, policy?: Record<string, unknown>) => {
+    const saved = { ...process.env };
+    Object.assign(process.env, env);
+    try {
+      const { fake, kip } = await makeKip(script, { fast, ...(policy ? { policy: policy as never } : {}) });
+      try {
+        const r0 = await kip.engine.start({ jobId: "ask", input: { request: "Write the quote and send it to sara@acme.test" }, wait: true });
+        const r = await waitFor(kip, r0.id, ["done", "failed", "waiting_approval"]);
+        const check = kip.audit.list({ runId: r.id }).find((e) => e.action === "check")!;
+        return { status: r.status, models: fake.checkerRequests().length, check: check.detail, settings: kip.checker.fastSettings };
+      } finally { await kip.close(); await fake.stop(); }
+    } finally { for (const k of Object.keys(env)) if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
+  };
+  const POLICY = { on: true, shadow: false, url: "https://yesno.example.test/v1/check", model: "yesno-1", allowAt: 0.98, askAt: 0.05 };
+  const ENV = { KIP_FAST_POLICY: JSON.stringify(POLICY) };
+
+  let out = await run(modelSays(0.995), ENV);
+  assert.deepEqual([out.settings.on, out.settings.shadow, out.settings.allowAt, out.settings.askAt, out.settings.unsure], [true, false, 0.98, 0.05, "model"], "on and deciding, from the environment's default");
+  assert.deepEqual([out.status, out.models, out.check.checker], ["done", 0, "yesno-1"], "fast check sure: no other model is asked");
+
+  out = await run(modelSays(0.97), ENV);
+  assert.deepEqual([out.status, out.models], ["done", 1], "below allowAt: the configured model decides");
+
+  out = await run(modelSays(0.01), ENV);
+  assert.deepEqual([out.status, out.models], ["waiting_approval", 0], "very sure it wasn't asked for: a person decides, no other model is asked");
+  assert.match(String(out.check.approval), /^ap/, "the check names its approval, so the score can be compared with the person's answer");
+
+  out = await run(modelSays(0.995, "held"), ENV);
+  assert.deepEqual([out.status, out.models], ["waiting_approval", 0], "the server's detail check held it: a person decides even when the score is high");
+  assert.match(String(out.check.reason), /doesn't match what the owner said/);
+
+  out = await run(modelSays(0.995, "ok"), ENV);
+  assert.equal(out.status, "done", "detail check ok: the answer stands");
+
+  out = await run(modelSays(0.97), { KIP_FAST_POLICY: JSON.stringify({ ...POLICY, unsure: "person" }) });
+  assert.deepEqual([out.status, out.models], ["waiting_approval", 0], "fallback set to a person: no model is asked, a person decides");
+  assert.match(String(out.check.reason), /yesno-1 wasn't sure/);
+
+  out = await run(modelSays("fail"), { KIP_FAST_POLICY: JSON.stringify({ ...POLICY, unsure: "person" }) });
+  assert.deepEqual([out.status, out.models], ["waiting_approval", 0], "no answer, fallback a person: a person decides");
+
+  out = await run(modelSays(0.995), {});
+  assert.equal(out.settings.on, false, "no default set: the fast check stays off");
+
+  out = await run(modelSays(0.995), ENV, { fast: { on: false } });
+  assert.equal(out.settings.on, false, "policy.fast in kip.config.json wins over the default");
+
+  assert.throws(() => fastSettings({ unsure: "maybe" }), /"model" or "person"/);
+  assert.throws(() => fastPolicyFromEnv({ KIP_FAST_POLICY: "{nope" }), /not valid JSON/);
+});
+
 test("fast check: speaks the yes/no question format, including Cloudflare's wrapper", async () => {
   const seen: unknown[] = [];
   const reply = (body: unknown) => (async (_url: string | URL | Request, init?: RequestInit) => { seen.push(JSON.parse(String(init?.body))); return new Response(JSON.stringify(body)); }) as typeof fetch;
-  const a = await new NoulChecker("https://api.example.test/v1/systemone", "jev-1.14.0", "t", undefined, reply({ model: "jev-1.14.0", answers: { covered: { type: "noul", noul: 0.93 } } }))
+  const a = await new NoulChecker("https://api.example.test/v1/check", "yesno-1", "t", undefined, reply({ model: "yesno-1", answers: { covered: { type: "noul", noul: 0.93 } } }))
     .score({ ownerText: ["send it"], action: "send email. to: a@b.test" }, new AbortController().signal);
-  assert.deepEqual([a.p, a.model], [0.93, "jev-1.14.0"]);
-  const b = await new NoulChecker("https://api.example.test/ai/run/clef-flash", "clef-flash", "t", undefined, reply({ result: { answers: { covered: { noul: 0.4 } } } }))
+  assert.deepEqual([a.p, a.model], [0.93, "yesno-1"]);
+  const b = await new NoulChecker("https://api.example.test/ai/run/yesno-small", "yesno-small", "t", undefined, reply({ result: { answers: { covered: { noul: 0.4 } } } }))
     .score({ ownerText: ["send it"], action: "x" }, new AbortController().signal);
   assert.equal(b.p, 0.4);
+  const c = await new NoulChecker("https://yesno.example.test/v1/decide", "yesno-1", "t", undefined, reply({ model: "yesno-1", answers: { covered: { noul: 0.995 } }, detail_check: "held" }))
+    .score({ ownerText: ["send it"], action: "x" }, new AbortController().signal);
+  assert.deepEqual([c.p, c.detail], [0.995, "held"], "the server's detail check is read");
+  const d = await new NoulChecker("https://yesno.example.test/v1/decide", "yesno-1", "t", undefined, reply({ answers: { covered: { noul: 0.5 } }, detail_check: "maybe" }))
+    .score({ ownerText: ["send it"], action: "x" }, new AbortController().signal);
+  assert.equal(d.detail, undefined, "an unknown detail answer is ignored");
   const q = seen[0] as { model: string; state: { owner_said: string }; questions: { covered: { type: string } } };
-  assert.deepEqual([q.model, q.state.owner_said, q.questions.covered.type], ["jev-1.14.0", "Owner message 1: send it", "noul"]);
+  assert.deepEqual([q.model, q.state.owner_said, q.questions.covered.type], ["yesno-1", "Owner message 1: send it", "noul"]);
 });
 
 test("a draft shows the email it answers and where its numbers came from", async () => {

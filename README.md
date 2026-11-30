@@ -151,10 +151,9 @@ Sandboxes runs code at Quiet Robot, and decision sharing
 ([docs/SHARING.md](docs/SHARING.md)) sends Kip Check decisions to Quiet Robot
 with personal data removed. All of these are off by default.
 
-**Planned for hosted Kip and Kip Enterprise:** a private decision model that
-we run for Kip Check, trained for exactly that job. It doesn't exist yet,
-hosted Kip isn't open to customers yet, and the open source Kip will keep
-working with the models above.
+**Planned for hosted Kip and Kip Enterprise:** Sithu, our private decision
+model for Kip Check, trained for exactly that job. Hosted Kip isn't open to customers yet, and the open source Kip keeps working
+with the models above.
 
 ## Free plugins
 

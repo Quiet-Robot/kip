@@ -340,13 +340,18 @@ export class Engine {
         pending.push({ id: call.id, name: call.name, args, verdict: { decision: "block", layer: "rules", reason: "No such tool for this job." }, state: "done", result: `There is no tool called ${call.name} for this job.`, isError: true });
         continue;
       }
+      const approvalId = verdict.decision === "ask" ? newId("ap") : undefined;
+      // The approval id ties this check to the person's answer later
+      // (approval.approved or approval.denied), so the fast check's score can
+      // be compared with what the owner actually decided.
       this.o.audit.log("check", {
         tool: call.name, risk: tool.risk, decision: verdict.decision, layer: verdict.layer, reason: verdict.reason,
         quote: verdict.quote, confidence: verdict.confidence, checker: verdict.checkerModel, ms: verdict.ms, args_hash: hashArgs(realArgs),
+        ...(approvalId ? { approval: approvalId } : {}),
         ...(verdict.review ? { review: verdict.review } : {}),
         ...(verdict.fast ? { fast: verdict.fast } : {}),
+        ...(verdict.escalated ? { escalated: verdict.escalated } : {}),
       }, { runId: r.id, actor: "checker" });
-      const approvalId = verdict.decision === "ask" ? newId("ap") : undefined;
       this.o.share?.checked({ approvalId, tool: call.name, risk: tool.risk, mode: r.mode, ownerText, args, verdict });
       if (verdict.decision === "allow") {
         const { text, isError } = await this.execute(r, tool, realArgs, ownerText);

@@ -5,6 +5,10 @@ All notable changes to Kip are listed here. Kip follows
 
 ## Unreleased
 
+- **Documents stay in step with the folder.** Files you add to or change in
+  the documents folder are searchable within a few seconds, without a
+  restart. Files you delete drop out of search, so Kip can't quote a price
+  sheet that's gone. Only new and changed files are read again.
 - **Command rules.** A logic rule can now test the commands an action runs,
   like `{"command": ["git", ["push", "pull"]]}`, to say which commands always
   run, always ask, or are refused. A line with several commands is read the

@@ -497,6 +497,73 @@ test("documents: PDFs and Word files are searchable alongside text files", async
   const hit = (q: string) => (db.prepare("select path from docs where docs match ?").all(q) as { path: string }[]).map((x) => x.path);
   assert.deepEqual(hit("guaranteed"), ["warranty.pdf"]);
   assert.deepEqual(hit("invoices"), ["contract.docx"]);
+  // Nothing changed, so nothing is read again, not even the broken file.
+  assert.deepEqual(await indexFolder(db, dir), { indexed: 0, unchanged: 3, removed: 0, skipped: 0, problems: [] });
+});
+
+test("documents: removed files drop out of search, changed files are read again, unchanged ones are left alone", async () => {
+  const { indexFolder } = await import("../src/index.ts");
+  const { rmSync, utimesSync, mkdirSync } = await import("node:fs");
+  const dir = mkdtempSync(join(tmpdir(), "kip-docs-sync-"));
+  mkdirSync(join(dir, "old"));
+  writeFileSync(join(dir, "prices.md"), "Stump grinding: $150");
+  writeFileSync(join(dir, "old", "prices-2025.md"), "Stump grinding: $120");
+  const db = openDb(":memory:");
+  addDocument(db, "inbox/note.md", "note.md", "added some other way, grinding mentioned");
+  const hit = (q: string) => (db.prepare("select path from docs where docs match ? order by path").all(q) as { path: string }[]).map((x) => x.path);
+  assert.deepEqual(await indexFolder(db, dir), { indexed: 2, unchanged: 0, removed: 0, skipped: 0, problems: [] });
+  assert.deepEqual(hit("grinding"), ["inbox/note.md", "old/prices-2025.md", "prices.md"]);
+  rmSync(join(dir, "old"), { recursive: true });
+  writeFileSync(join(dir, "prices.md"), "Stump grinding: $175");
+  utimesSync(join(dir, "prices.md"), new Date(), new Date(Date.now() + 5000));
+  const r = await indexFolder(db, dir);
+  assert.deepEqual({ indexed: r.indexed, removed: r.removed }, { indexed: 1, removed: 1 });
+  assert.deepEqual(hit("grinding"), ["inbox/note.md", "prices.md"]);
+  assert.deepEqual(hit("175"), ["prices.md"]);
+  assert.deepEqual(hit("150"), []);
+  assert.equal((await indexFolder(db, dir)).unchanged, 1);
+});
+
+test("documents: a database from before folder tracking drops files that are gone on the next index", async () => {
+  const { indexFolder } = await import("../src/index.ts");
+  const { DatabaseSync } = await import("node:sqlite");
+  const dir = mkdtempSync(join(tmpdir(), "kip-docs-old-"));
+  writeFileSync(join(dir, "kept.md"), "kept price sheet");
+  const path = join(mkdtempSync(join(tmpdir(), "kip-db-old-")), "kip.db");
+  const old = new DatabaseSync(path);
+  old.exec("create virtual table docs using fts5(path unindexed, title, body, tokenize='porter unicode61')");
+  old.exec("insert into docs values ('kept.md', 'kept.md', 'kept price sheet'), ('deleted.md', 'deleted.md', 'old price sheet')");
+  old.close();
+  const db = openDb(path);
+  const r = await indexFolder(db, dir);
+  assert.equal(r.removed, 1);
+  assert.deepEqual((db.prepare("select path from docs").all() as { path: string }[]).map((x) => x.path), ["kept.md"]);
+  db.close();
+});
+
+test("documents: a file added while Kip runs is found without a restart", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "kip-docs-live-"));
+  writeFileSync(join(dir, "a.md"), "first sheet");
+  const kip = await createKip({ business: { name: "X" }, models: {}, documents: dir }, { dbPath: ":memory:", watchDocuments: false });
+  try {
+    const count = () => (kip.db.prepare("select count(*) as n from docs").get() as { n: number }).n;
+    assert.equal(count(), 1);
+    writeFileSync(join(dir, "b.md"), "second sheet");
+    await kip.tick();
+    assert.equal(count(), 2);
+    assert.ok(kip.audit.list({}).some((e) => e.action === "documents.indexed" && e.detail.indexed === 1));
+  } finally { await kip.close(); }
+});
+
+test("documents: the folder watch picks up a new file within a few seconds", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "kip-docs-watch-"));
+  const kip = await createKip({ business: { name: "X" }, models: {}, documents: dir }, { dbPath: ":memory:" });
+  try {
+    writeFileSync(join(dir, "new.md"), "watched sheet");
+    const found = () => !!kip.db.prepare("select 1 from docs where path = 'new.md'").get();
+    for (let i = 0; i < 50 && !found(); i++) await new Promise((r) => setTimeout(r, 200));
+    assert.ok(found());
+  } finally { await kip.close(); }
 });
 
 test("rules page: the owner picks per action, the choice is used at once, logged, and kept after a restart", async () => {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Quiet Robot LLC
 // Puts the pieces together from one config file.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, watch, type FSWatcher } from "node:fs";
 import { resolve } from "node:path";
 import { Audit } from "./audit.ts";
 import { Decider } from "./decide.ts";
@@ -77,7 +77,9 @@ export function loadConfig(path: string): KipConfig {
 
 export async function createKip(config: KipConfig, opts: { jobs?: Job[]; extraTools?: Tool[]; sandbox?: SandboxRunner; mailer?: Mailer; dbPath?: string; share?: ShareConfig | null; fetch?: typeof fetch;
   /** Used instead of the reviewer policy.reviewer describes, when policy.reviewer is on (a plugin's private model, say). */
-  reviewer?: Reviewer } = {}): Promise<Kip> {
+  reviewer?: Reviewer;
+  /** Watch the documents folder for changes (on by default). Off, changes are still picked up on each tick. */
+  watchDocuments?: boolean } = {}): Promise<Kip> {
   const dataDir = resolve(config.dataDir ?? "./data");
   const db = openDb(opts.dbPath ?? resolve(dataDir, "kip.db"));
   const audit = new Audit(db);
@@ -107,9 +109,34 @@ export async function createKip(config: KipConfig, opts: { jobs?: Job[]; extraTo
   checker.reviewer = checker.reviewerSettings.on ? (opts.reviewer ?? reviewerFrom(checker.reviewerSettings, models, process.env, opts.fetch)) : null;
   if (checker.reviewer) audit.log("reviewer.on", { reviewer: checker.reviewer.name, where: checker.reviewer.where, mayApprove: checker.reviewerSettings.mayApprove, mayDeny: checker.reviewerSettings.mayDeny }, { actor: "system" });
 
-  if (config.documents && existsSync(config.documents)) {
-    const r = await indexFolder(db, resolve(config.documents));
-    audit.log("documents.indexed", r, { actor: "system" });
+  // The documents folder is read at start, again within a few seconds of a
+  // change (where the system reports changes), and on every tick as a backup.
+  // Only new, changed and removed files are read; the rest are left as they are.
+  const docsFolder = config.documents ? resolve(config.documents) : null;
+  let indexing: Promise<void> | null = null, again = false;
+  async function refreshDocuments(first = false) {
+    if (!docsFolder || !existsSync(docsFolder)) return;
+    if (indexing) { again = true; return indexing; }
+    indexing = (async () => {
+      do {
+        again = false;
+        const r = await indexFolder(db, docsFolder);
+        if (first || r.indexed || r.removed) audit.log("documents.indexed", r, { actor: "system" });
+        first = false;
+      } while (again);
+    })().finally(() => { indexing = null; });
+    return indexing;
+  }
+  await refreshDocuments(true);
+  let watcher: FSWatcher | null = null, debounce: NodeJS.Timeout | undefined;
+  if (docsFolder && existsSync(docsFolder) && opts.watchDocuments !== false) {
+    try {
+      watcher = watch(docsFolder, { recursive: true }, () => {
+        clearTimeout(debounce);
+        debounce = setTimeout(() => { refreshDocuments().catch(() => undefined); }, 2000);
+      });
+      watcher.on("error", () => { watcher?.close(); watcher = null; });
+    } catch { watcher = null; /* no change reports here: the tick still picks changes up */ }
   }
 
   // Off unless the owner set KIP_SHARE_URL and KIP_SHARE_TOKEN (docs/SHARING.md).
@@ -150,6 +177,7 @@ export async function createKip(config: KipConfig, opts: { jobs?: Job[]; extraTo
   }
 
   async function tick() {
+    await refreshDocuments().catch(() => undefined);
     if (share) await share.flush().catch(() => 0);
     const due = all<{ id: string; job: string; every_minutes: number; input: string }>(db, "select * from schedules where enabled = 1 and next_run_at <= ?", now());
     for (const s of due) {
@@ -163,6 +191,9 @@ export async function createKip(config: KipConfig, opts: { jobs?: Job[]; extraTo
   return {
     config, db, audit, engine, checker, decider: new Decider(models, rules, checker.policy.threshold), share, rules, models, integrations, tick, setToolMode,
     async close() {
+      clearTimeout(debounce);
+      watcher?.close();
+      await indexing?.catch(() => undefined);
       for (const i of integrations) await i.close().catch(() => undefined);
       db.close();
     },

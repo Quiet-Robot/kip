@@ -825,6 +825,10 @@ test("a draft shows the email it answers and where its numbers came from", async
     assert.match(approvals, /Paula Henderson wrote/);
     assert.match(approvals, new RegExp(`href="/runs/${r0.id}#reply">Ask Kip to change it`));
     assert.match(approvals, /<span class="count">1<\/span>/);
+    // The Outbox only holds what a person approved; it points to the draft instead.
+    const before = await (await app.request("/outbox", { headers: { cookie } })).text();
+    assert.match(before, /1 draft waiting for your OK/);
+    assert.doesNotMatch(before, /Approve and send/);
     // Once approved it's no longer waiting.
     const ob = kip.db.prepare("select id from outbox").get() as { id: string };
     const sent = await app.request(`/outbox/${ob.id}/send`, { method: "POST", headers: { cookie }, body: new URLSearchParams({ back: "/approvals" }) });
@@ -833,7 +837,7 @@ test("a draft shows the email it answers and where its numbers came from", async
     assert.match(after, /<span class="pill done">done<\/span>/);
     const outbox = await (await app.request("/outbox", { headers: { cookie } })).text();
     assert.match(outbox, /<h2>Approved, send it yourself<\/h2>/);
-    assert.doesNotMatch(outbox, /<h2>Waiting for your OK<\/h2>/);
+    assert.doesNotMatch(outbox, /Approve and send/);
   } finally { await kip.close(); await fake.stop(); }
 });
 

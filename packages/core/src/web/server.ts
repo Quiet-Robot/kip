@@ -352,16 +352,18 @@ export function createServer(kip: Kip, opts: ServerOptions) {
   // ----- outbox, contacts, notes -----
   app.get("/outbox", (c) => {
     const rows = all<OutboxRow>(kip.db, "select * from outbox order by created_at desc limit 100");
-    // Grouped by what each email is waiting for, so the page explains itself.
+    // Only what a person already approved. Drafts wait on Needs your OK, next to everything else that needs a person.
     const group = (title: string, note: string, list: OutboxRow[]) => list.length ? html`<h2>${title}</h2><p class="small muted">${note}</p>${list.map((o) => draftCard(o, "/outbox"))}` : "";
     const of = (st: string[]) => rows.filter((o) => st.includes(o.status));
-    return render(c, "Outbox", "/outbox", html`<h1>Outbox</h1><p class="lead">Every email Kip writes lands here first. Nothing goes out until you approve it.</p>
-      ${rows.length ? html`
-        ${group("Waiting for your OK", "Kip wrote these. Read them, change anything, then approve.", of(["draft"]))}
+    const drafts = of(["draft"]).length;
+    const done = rows.filter((o) => o.status !== "draft");
+    return render(c, "Outbox", "/outbox", html`<h1>Outbox</h1><p class="lead">Emails you approved. Kip never sends anything you haven't approved.</p>
+      ${drafts ? html`<div class="card"><b>${drafts} draft${drafts > 1 ? "s" : ""} waiting for your OK.</b> <a href="/approvals">Review ${drafts > 1 ? "them" : "it"} in Needs your OK</a></div>` : ""}
+      ${done.length ? html`
         ${group("Approved, send it yourself", "No email account is connected to Kip, so it can't send these. Copy each one into your own email, then press “I sent it”.", of(["approved"]))}
         ${group("Didn't send", "Something went wrong sending these.", of(["failed"]))}
         ${group("Sent", "These went out.", of(["sent"]))}`
-      : html`<p class="empty">Nothing here yet. When you ask Kip to write an email, it shows up here for you to check.</p>`}`);
+      : html`<p class="empty">Nothing approved yet. Emails Kip writes wait in Needs your OK until you approve them.</p>`}`);
   });
   // Only back to a page of this app: the work page a draft came from, or the Outbox.
   const backTo = (v: unknown) => (typeof v === "string" && /^\/(runs\/[\w-]+|outbox|approvals|)$/.test(v) ? v : "/outbox");

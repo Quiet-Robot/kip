@@ -1,0 +1,22 @@
+{
+  "name": "kip-integration-starter",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A starting point for a Kip integration: an MCP server whose actions say how risky they are.",
+  "license": "Apache-2.0",
+  "scripts": {
+    "build": "esbuild src/server.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/server.mjs",
+    "dev": "tsx src/server.ts"
+  },
+  "engines": { "node": ">=22.13" },
+  "dependencies": {
+    "@quietrobot/kip-integrations": "^0.1.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3"
+  }
+}

@@ -11,6 +11,8 @@ import { all, now, one, openDb, run, type Db } from "./db.ts";
 import { Engine } from "./engine.ts";
 import { loadIntegration, type IntegrationConfig, type LoadedIntegration } from "./integrations.ts";
 import { askKip, type Job } from "./jobs.ts";
+import { loadJobFiles } from "./jobfiles.ts";
+import type { IntegrationRunner } from "./integration-sandbox.ts";
 import { Models, type ModelConfig } from "./models.ts";
 import { sandboxFromEnv, type SandboxRunner } from "./sandbox.ts";
 import { DecisionShare, shareFromEnv, type ShareConfig } from "./sharing.ts";
@@ -36,6 +38,17 @@ export interface KipConfig {
   webhooks?: Record<string, string>;
   /** Modules exporting extra `jobs`, `tools` and/or a `reviewer` (e.g. a private package of ready-made jobs). Loaded by the server. */
   plugins?: string[];
+  /**
+   * Job files: Markdown files (or folders of them) that each describe a job
+   * without code. See docs/BUILDING.md.
+   */
+  jobFiles?: string[];
+  /**
+   * Refuse any integration that would run someone else's code on this
+   * computer: only Kip's own plugins, "sandbox" integrations and "url"
+   * integrations may start. Hosted Kip turns this on.
+   */
+  sandboxOutsideCode?: boolean;
   /**
    * Set by `kip demo`: shows a demo banner. "scripted" means a stand-in plays the
    * AI model; "live" means the demo is using Claude with your API key.
@@ -80,7 +93,9 @@ export async function createKip(config: KipConfig, opts: { jobs?: Job[]; extraTo
   /** Used instead of the reviewer policy.reviewer describes, when policy.reviewer is on (a plugin's private model, say). */
   reviewer?: Reviewer; fast?: FastChecker;
   /** Watch the documents folder for changes (on by default). Off, changes are still picked up on each tick. */
-  watchDocuments?: boolean } = {}): Promise<Kip> {
+  watchDocuments?: boolean;
+  /** Where "sandbox" integrations run. Default: Quiet Robot Sandboxes with QR_API_KEY. */
+  integrationRunner?: IntegrationRunner | null } = {}): Promise<Kip> {
   const dataDir = resolve(config.dataDir ?? "./data");
   const db = openDb(opts.dbPath ?? resolve(dataDir, "kip.db"));
   const audit = new Audit(db);
@@ -96,15 +111,26 @@ export async function createKip(config: KipConfig, opts: { jobs?: Job[]; extraTo
   const integrations: LoadedIntegration[] = [];
   for (const ic of config.integrations ?? []) {
     try {
-      integrations.push(await loadIntegration(ic));
-      audit.log("integration.connected", { name: ic.name }, { actor: "system" });
+      if (config.sandboxOutsideCode && ic.command && !ic.use) throw new Error(`This Kip only runs outside code in a Sandbox. Move ${ic.name} to "sandbox", or connect to it by "url".`);
+      const loaded = await loadIntegration(ic, { runner: opts.integrationRunner });
+      integrations.push(loaded);
+      audit.log("integration.connected", {
+        name: ic.name, where: loaded.where,
+        ...(loaded.manifest ? { version: loaded.manifest.version, network: loaded.manifest.network } : {}),
+        ...(loaded.skipped.length ? { skipped: loaded.skipped } : {}),
+      }, { actor: "system" });
     } catch (err) {
       audit.log("integration.failed", { name: ic.name, error: (err as Error).message.slice(0, 300) }, { actor: "system" });
     }
   }
   const canRunCode = !!opts.sandbox || !!process.env.QR_API_KEY || process.env.KIP_ALLOW_UNSAFE_LOCAL_EXEC === "1";
   const tools = [...builtinTools({ mailer: opts.mailer, canRunCode }), ...(opts.extraTools ?? []), ...integrations.flatMap((i) => i.tools)];
-  const jobs = [askKip, ...(opts.jobs ?? [])];
+  const jobs = [askKip, ...(opts.jobs ?? []), ...loadJobFiles((config.jobFiles ?? []).map((p) => resolve(p)))];
+  const ids = new Set<string>();
+  for (const j of jobs) {
+    if (ids.has(j.id)) throw new Error(`Two jobs use the id "${j.id}". Rename one.`);
+    ids.add(j.id);
+  }
   // A rule whose own examples come out wrong stops Kip here, before it decides anything.
   checker.checkExamples(tools);
   checker.reviewer = checker.reviewerSettings.on ? (opts.reviewer ?? reviewerFrom(checker.reviewerSettings, models, process.env, opts.fetch)) : null;

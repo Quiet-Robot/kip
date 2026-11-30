@@ -1,0 +1,12 @@
+{
+  "name": "echo",
+  "version": "1.0.0",
+  "description": "Test integration.",
+  "network": [],
+  "settings": ["GREETING"],
+  "start": "node server.mjs",
+  "actions": {
+    "echo": { "risk": "read", "reads": ["what you give it"] },
+    "send_note": { "risk": "outside", "label": "Send a note to {to}", "sends": ["a note to the person you name"] }
+  }
+}

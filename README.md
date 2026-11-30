@@ -156,6 +156,12 @@ anything that sends or changes something waits for your OK.
 
 See [docs/PLUGINS.md](docs/PLUGINS.md) to set them up.
 
+**Build your own.** Connect Kip to another system with an integration (any MCP
+server, plus a short manifest saying what each action reads, writes and
+sends), or teach it a new piece of work with a job file (Markdown, no code).
+Integrations you didn't write can run in a Sandbox, and nothing you build can
+get around Kip's approvals. See [docs/BUILDING.md](docs/BUILDING.md).
+
 ## Optional extras
 
 All of these go in `.env` in your Kip folder (`kip folder` prints where it is). Restart Kip after changing it.
@@ -290,6 +296,8 @@ npm run dev  # restarts when you change code
 | `apps/kip` | The Kip server, `npm run setup` and `npm run demo` |
 | `docs/ARCHITECTURE.md` | How it works |
 | `docs/RULES.md` | Logic and command rules, Kip's reviewer, and Kip Decide |
+| `docs/BUILDING.md` | Building integrations and job files for Kip |
+| `templates/` | A starter integration and an example job file |
 
 A Dockerfile is included but is experimental; see the comments at its top.
 Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). To report

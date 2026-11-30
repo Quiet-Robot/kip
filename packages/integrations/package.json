@@ -2,11 +2,39 @@
   "name": "@quietrobot/kip-integrations",
   "version": "0.1.0",
   "type": "module",
-  "description": "Integration kit for Kip: helpers for building a client's custom integration as an MCP server, plus examples.",
+  "description": "Kit for building Kip integrations: write an MCP server whose actions declare their risk level and approval-card label, so Kip asks first where it should.",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Quiet-Robot/kip",
+    "directory": "packages/integrations"
+  },
+  "homepage": "https://github.com/Quiet-Robot/kip/blob/main/docs/BUILDING.md",
+  "keywords": [
+    "kip",
+    "mcp",
+    "model-context-protocol",
+    "integration",
+    "approvals"
+  ],
+  "engines": {
+    "node": ">=22.13"
+  },
   "exports": {
     ".": "./src/index.ts",
     "./markdown": "./src/markdown.ts"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "prepack": "npm run build && node scripts/pack-exports.mjs dist",
+    "postpack": "node scripts/pack-exports.mjs src"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

@@ -5,6 +5,24 @@ All notable changes to Kip are listed here. Kip follows
 
 ## Unreleased
 
+- **Build for Kip.** A guide for outside builders ([docs/BUILDING.md](docs/BUILDING.md)),
+  a starter integration (`templates/integration-starter`) and
+  `npm run check:integration`.
+- **Integration manifests.** `kip-integration.json` lists an integration's
+  actions, what each one reads, writes and sends, the websites it contacts and
+  the settings it needs. Kip loads only the listed actions, passes only the
+  named settings, and believes a low risk claim only when it can be enforced.
+- **Sandboxed integrations.** `"sandbox": { "dir": ... }` runs an integration
+  you didn't write in a fresh Firecracker microVM per call, reaching only the
+  websites its manifest lists. `sandboxOutsideCode` refuses outside code
+  anywhere else.
+- **Job files.** Describe a job in Markdown, without code (`jobFiles`). Fields
+  marked `outside` are read as someone else's words and can't become the
+  owner's request.
+- An untrusted integration's declared risk now counts when it is stricter
+  than `outside` (for example `money`), instead of being ignored.
+- The integration kit can be built and published to npm (`npm pack` in
+  `packages/integrations`).
 - **Documents stay in step with the folder.** Files you add to or change in
   the documents folder are searchable within a few seconds, without a
   restart. Files you delete drop out of search, so Kip can't quote a price

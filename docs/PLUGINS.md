@@ -230,8 +230,9 @@ built with the [integration kit](../packages/integrations/README.md). Each
 action declares its risk level and approval-card label, and the business's
 config can override both. Kip believes a declared risk level only from these
 bundled plugins. For any other integration every action is checked as
-`outside` unless `risk` in `kip.config.json` says otherwise, or the
+`outside` unless `risk` in `kip.config.json` says otherwise, the
 integration is marked `"trustDeclaredRisk": true` because you wrote or
-reviewed it. Tests: `npm test`. The email and calendar tests run
+reviewed it, or it runs in a Sandbox with no internet. To build your own, see
+[Building for Kip](BUILDING.md). Tests: `npm test`. The email and calendar tests run
 against real test servers (GreenMail and Radicale) when
 `KIP_TEST_GREENMAIL_JAR` and `KIP_TEST_RADICALE` are set, as they are in CI.

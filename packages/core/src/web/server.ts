@@ -11,7 +11,8 @@ import type { Kip } from "../app.ts";
 import { all, one, run as exec, now } from "../db.ts";
 import type { RunRow } from "../engine.ts";
 import { html, page, type Html } from "./html.ts";
-import { editableFields, emailPreview, md, presentAction } from "./present.ts";
+import { editableFields, emailPreview, fileTitle, md, presentAction, type EmailView } from "./present.ts";
+import { draftContext, type DraftContext } from "./context.ts";
 import { TOOL_MODES, type ToolMode } from "../checker.ts";
 import { describeRule } from "../logic.ts";
 import { DecideError, validateQuestion } from "../decide.ts";
@@ -141,7 +142,11 @@ export function createServer(kip: Kip, opts: ServerOptions) {
     return name;
   };
   const who = (c: Context): string | null => fromCookie(c) ?? fromGateway(c);
-  const waiting = () => one<{ n: number }>(kip.db, "select count(*) as n from approvals where status = 'pending'")!.n;
+  // Held actions and unsent drafts both wait on a person, so both count.
+  const waiting = () => one<{ n: number }>(kip.db, "select (select count(*) from approvals where status = 'pending') + (select count(*) from outbox where status = 'draft' and kind = 'email') as n")!.n;
+  const draftsWaiting = () => all<OutboxRow>(kip.db, "select * from outbox where status = 'draft' and kind = 'email' order by created_at");
+  /** A run that finished but left a draft for a person reads "needs your OK", not "done". */
+  const statusOf = (r: RunRow) => r.status === "done" && one(kip.db, "select 1 from outbox where run_id = ? and status = 'draft' and kind = 'email'", r.id) ? "waiting_approval" : r.status;
   const render = (c: Context, title: string, active: string, body: Html, refresh?: number, status: 200 | 409 = 200) =>
     c.html(page({ title, active, user: who(c) ?? undefined, waiting: waiting(), refresh, business }, body), status);
 
@@ -253,14 +258,16 @@ export function createServer(kip: Kip, opts: ServerOptions) {
   // ----- home -----
   app.get("/", (c) => {
     const pending = pendingApprovals();
+    const drafts = draftsWaiting();
+    const n = pending.length + drafts.length;
     const recent = all<RunRow>(kip.db, "select * from runs order by created_at desc limit 8");
     return render(c, "Home", "/", html`
       <h1>Hi ${who(c)}.</h1>
-      <p class="lead">${pending.length ? `${pending.length} thing${pending.length > 1 ? "s" : ""} waiting for your OK.` : "Nothing is waiting for you."}</p>
+      <p class="lead">${n ? `${n} thing${n > 1 ? "s" : ""} waiting for your OK.` : "Nothing is waiting for you."}</p>
       ${!kip.models.has("cloud") && !kip.models.has("local") ? html`<div class="card ask"><b>Kip has no AI model yet.</b> Add your Claude API key to the <span class="mono">.env</span> file as <span class="mono">ANTHROPIC_API_KEY</span>, then restart Kip. You can get a key at console.anthropic.com.</div>` : ""}
       ${kip.config.demo === "live" ? html`<div class="card ask"><b>This is the demo, using Claude.</b> Kip is answering with your API key, from sample documents for ${business}. Emails it writes go to the Outbox and are never sent. Try "Ask Kip": ask about prices, hours or policies, or ask for a quote.</div>`
         : kip.config.demo ? html`<div class="card ask"><b>This is the scripted demo.</b> A simple script plays the part of the AI, so it only knows a few things: greetings, questions about the sample price sheet and policies, and quotes. Nothing leaves this computer. <b>To try the real thing,</b> add your Claude API key to the <span class="mono">.env</span> file in your Kip folder as <span class="mono">ANTHROPIC_API_KEY=...</span> and run the demo again.</div>` : ""}
-      ${pending.map(approvalCard)}
+      ${pending.map(approvalCard)}${drafts.map((o) => draftCard(o, "/"))}
       <h2>What can Kip do for you?</h2>
       <div class="grid">${kip.engine.jobs.map((j) => html`<a class="job" href="/jobs/${j.id}"><b>${j.name}</b><span>${j.description}</span></a>`)}</div>
       <h2>Recent work</h2>${runTable(recent)}`, recent.some((r) => r.status === "running") ? 4 : undefined);
@@ -292,10 +299,15 @@ export function createServer(kip: Kip, opts: ServerOptions) {
     const approvals = all<ApprovalRow>(kip.db, "select * from approvals where run_id = ? order by created_at", r.id);
     const owner = JSON.parse(r.owner_text) as string[];
     const drafts = all<OutboxRow>(kip.db, "select * from outbox where run_id = ? order by created_at", r.id);
-    return render(c, r.title, "/runs", html`
+    const status = statusOf(r);
+    // Name the work by what it produced when we can ("Reply to Paula Henderson"), not by a cut-off copy of the request.
+    const first = drafts[0];
+    const answering = first ? draftContext(kip.db, r, { to: first.to_addr ?? "", subject: first.subject ?? "", body: first.body }).original : undefined;
+    const title = first && drafts.length === 1 ? (answering ? `Reply to ${answering.name}` : `Email to ${first.to_addr ?? "someone"}`) : r.title;
+    return render(c, title, "/runs", html`
       <p class="small muted"><a href="/runs">Work</a> / ${kip.engine.job(r.job)?.name ?? r.job}</p>
-      <h1>${r.title}</h1>
-      <p class="lead"><span class="pill ${r.status}">${STATUS_WORDS[r.status]}</span> · ${[
+      <h1>${title}</h1>
+      <p class="lead"><span class="pill ${status}">${STATUS_WORDS[status]}</span> · ${[
           r.mode === "background" ? "started automatically" : "asked by a person",
           kip.config.demo && kip.config.demo !== "live" ? "scripted demo answers" : "",
           `started ${when(r.created_at)}`,
@@ -321,9 +333,10 @@ export function createServer(kip: Kip, opts: ServerOptions) {
   // ----- approvals -----
   app.get("/approvals", (c) => {
     const pending = pendingApprovals();
+    const drafts = draftsWaiting();
     const past = all<ApprovalRow>(kip.db, "select * from approvals where status != 'pending' order by coalesce(decided_at, created_at) desc limit 50");
     return render(c, "Needs your OK", "/approvals", html`<h1>Needs your OK</h1><p class="lead">Kip pauses here before anything important. Nothing below has happened yet.</p>
-      ${pending.length ? pending.map(approvalCard) : html`<p class="empty">All clear.</p>`}
+      ${pending.length || drafts.length ? html`${pending.map(approvalCard)}${drafts.map((o) => draftCard(o, "/approvals"))}` : html`<p class="empty">All clear.</p>`}
       <h2>Decided</h2>${past.length ? "" : html`<p class="empty">Nothing decided yet.</p>`}<table${past.length ? "" : " hidden"}><tr><th>When</th><th>What</th><th>Decision</th><th>By</th></tr>
       ${past.map((a) => html`<tr><td class="small">${(a.decided_at ?? a.created_at).slice(0, 16).replace("T", " ")}</td><td>${a.summary}</td><td>${a.status === "used" ? "approved" : a.status}</td><td>${a.decided_by ?? ""}</td></tr>`)}</table>`);
   });
@@ -343,7 +356,7 @@ export function createServer(kip: Kip, opts: ServerOptions) {
       ${rows.length ? rows.map((o) => draftCard(o, "/outbox")) : html`<p class="empty">Empty.</p>`}`);
   });
   // Only back to a page of this app: the work page a draft came from, or the Outbox.
-  const backTo = (v: unknown) => (typeof v === "string" && /^\/(runs\/[\w-]+|outbox)$/.test(v) ? v : "/outbox");
+  const backTo = (v: unknown) => (typeof v === "string" && /^\/(runs\/[\w-]+|outbox|approvals|)$/.test(v) ? v : "/outbox");
   app.post("/outbox/:id/send", async (c) => {
     const b = await c.req.parseBody();
     const back = backTo(b.back);
@@ -463,7 +476,7 @@ export function createServer(kip: Kip, opts: ServerOptions) {
     return html`<div class="card ask"><div class="ask-kind">${v.kind} · needs your OK</div>
       <div class="ask-q"><b>${v.question}</b></div>
       <p class="ask-why"><b>Why Kip is asking:</b> ${a.reason}</p>
-      ${v.email ? emailPreview(v.email) : ""}
+      ${v.email ? replyWithContext(v.email, draftContext(kip.db, r, v.email)) : ""}
       ${v.details.length ? html`<dl class="facts">${v.details.map(([k, val]) => html`<dt>${k}</dt><dd>${val}</dd>`)}</dl>` : ""}
       ${v.where ? html`<p class="small muted">${v.where}</p>` : ""}
       <form method="post" action="/approvals/${a.id}"><input type="hidden" name="back" value="/runs/${a.run_id}">
@@ -477,19 +490,47 @@ export function createServer(kip: Kip, opts: ServerOptions) {
   }
   /** One email Kip wrote, with what you can do with it next. */
   function draftCard(o: OutboxRow, back: string) {
-    const onOutbox = back === "/outbox";
+    const onOutbox = !back.startsWith("/runs/");
     return html`<div class="card${o.status === "draft" ? " ask" : ""}"><div class="row"><span class="pill ${OUTBOX_PILL[o.status] ?? ""}">${OUTBOX_WORDS[o.status] ?? o.status}</span><span class="small muted" style="flex:1">${when(o.created_at)}${onOutbox && o.run_id ? html` · <a href="/runs/${o.run_id}">see the work</a>` : ""}</span></div>
-      ${emailPreview({ from: fromLine(), to: o.to_addr ?? "", subject: o.subject ?? "", body: o.body })}
+      ${(() => {
+        const e = { from: fromLine(), to: o.to_addr ?? "", subject: o.subject ?? "", body: o.body };
+        return o.status === "draft" && o.run_id ? replyWithContext(e, draftContext(kip.db, kip.engine.getRun(o.run_id), e)) : emailPreview(e);
+      })()}
       ${o.status === "draft" && o.kind === "email" ? html`<form method="post" action="/outbox/${o.id}/send"><input type="hidden" name="back" value="${back}">
         <details class="change"><summary>Change something first</summary>
           <label>To</label><input name="to" value="${o.to_addr ?? ""}">
           <label>Subject</label><input name="subject" value="${o.subject ?? ""}">
           <label>Message</label><textarea name="body">${o.body}</textarea>
           <p class="small muted">You can use **bold** and lines starting with - for bullets. Your changes are used when you press “Approve and send”.</p></details>
-        <div class="ask-actions"><button class="btn go">Approve and send</button>${onOutbox ? "" : html`<a class="btn light" href="#reply">Ask Kip to change it</a>`}</div></form>` : ""}
+        <div class="ask-actions"><button class="btn go">Approve and send</button>${onOutbox ? (o.run_id ? html`<a class="btn light" href="/runs/${o.run_id}#reply">Ask Kip to change it</a>` : "") : html`<a class="btn light" href="#reply">Ask Kip to change it</a>`}</div></form>` : ""}
       ${o.status === "approved" ? html`<p class="small">Approved. No email account is connected here, so it waits in the <a href="/outbox">Outbox</a> for you to send from your own email.</p>
         <div class="ask-actions"><form method="post" action="/outbox/${o.id}/sent" class="inline"><input type="hidden" name="back" value="${back}"><button class="btn light">I sent it</button></form>${onOutbox ? "" : html`<a class="btn light" href="/">Start another job</a>`}</div>` : ""}
       ${o.status === "sent" ? html`<p class="small">Sent${o.sent_at ? ` ${when(o.sent_at)}` : ""}.</p>` : ""}</div>`;
+  }
+  /**
+   * A draft next to the message it answers, and where its numbers came from,
+   * so the person approving it can check it without opening anything else.
+   */
+  function replyWithContext(e: EmailView, ctx: DraftContext) {
+    const o = ctx.original;
+    const unsure = ctx.figures.filter((f) => f.kind === "unknown").length;
+    const figures = ctx.figures.length ? html`<div class="sources"><div class="label">Where the numbers came from${unsure ? html` <span class="pill check">${unsure} to check</span>` : ""}</div>
+      <ul>${ctx.figures.map((f) => html`<li class="${f.kind === "unknown" ? "unsure" : ""}"><b class="amt">${f.amount}</b><span>${f.kind === "found"
+        ? f.sources.map((src, i) => html`${i ? html`<br>` : ""}<span class="muted">${fileTitle(src.file)}:</span> “${markAmount(src.line, f.amount)}”`)
+        : f.kind === "math" ? html`<span class="muted">Kip added it up:</span> ${f.how}`
+        : html`Not in anything Kip read. Check it before you send.`}</span></li>`)}</ul></div>` : "";
+    if (!o) return html`${emailPreview(e)}${figures}`;
+    return html`<div class="exchange">
+      <section class="theirs"><div class="label">${o.name} wrote${o.date ? html` <span class="muted">· ${o.date}</span>` : ""}</div>
+        ${emailPreview({ from: o.from, to: o.to ?? "", subject: o.subject, body: o.body })}</section>
+      <section class="ours"><div class="label">Kip's reply</div>${emailPreview(e)}</section>
+    </div>${figures}`;
+  }
+  function markAmount(line: string, amount: string) {
+    const n = amount.replace(/[$,]/g, "");
+    const re = new RegExp(`\\$\\s?${n.replace(/\B(?=(\d{3})+(?!\d))/g, ",?").replace(".", "\\.")}(?![\\d,]*\\d)`);
+    const m = re.exec(line);
+    return m ? html`${line.slice(0, m.index)}<mark>${m[0]}</mark>${line.slice(m.index + m[0].length)}` : html`${line}`;
   }
   /** Who emails come from: the email plugin's address and name, else the business name. */
   function fromLine() {
@@ -505,7 +546,7 @@ export function createServer(kip: Kip, opts: ServerOptions) {
   }
   function runTable(rows: RunRow[]) {
     if (!rows.length) return html`<p class="empty">Nothing yet. Pick a job above.</p>`;
-    return html`<table><tr><th>What</th><th>Status</th><th>Started</th></tr>${rows.map((r) => html`<tr><td><a href="/runs/${r.id}">${r.title}</a><div class="small muted">${kip.engine.job(r.job)?.name ?? r.job}${r.mode === "background" ? " · automatic" : ""}</div></td><td><span class="pill ${r.status}">${STATUS_WORDS[r.status]}</span></td><td class="small">${r.created_at.slice(0, 16).replace("T", " ")}</td></tr>`)}</table>`;
+    return html`<table><tr><th>What</th><th>Status</th><th>Started</th></tr>${rows.map((r) => html`<tr><td><a href="/runs/${r.id}">${r.title}</a><div class="small muted">${kip.engine.job(r.job)?.name ?? r.job}${r.mode === "background" ? " · automatic" : ""}</div></td><td><span class="pill ${statusOf(r)}">${STATUS_WORDS[statusOf(r)]}</span></td><td class="small">${r.created_at.slice(0, 16).replace("T", " ")}</td></tr>`)}</table>`;
   }
   function stepLine(e: ReturnType<Kip["audit"]["list"]>[number]) {
     const d = e.detail as Record<string, string | number | string[] | undefined>;

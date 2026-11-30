@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Quiet Robot LLC
-// A stand-in for an Anthropic-compatible model server (the API, vLLM or Ollama).
+// A stand-in for a model server: Anthropic-compatible (the API, vLLM or Ollama)
+// and OpenAI Chat Completions-compatible (xAI, OpenAI, Groq, Ollama...).
 // Tests script its answers; Kip talks to it through the real Anthropic SDK.
-import { createServer, type Server } from "node:http";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
 export interface FakeRequest {
@@ -33,6 +34,7 @@ export class FakeModel {
       req.on("data", (d) => (body += d));
       req.on("end", () => {
         const b = JSON.parse(body || "{}");
+        if ((req.url ?? "").endsWith("/chat/completions")) return this.chat(req, res, b);
         const system = typeof b.system === "string" ? b.system : (b.system ?? []).map((s: { text: string }) => s.text).join("\n");
         const fr: FakeRequest = { path: req.url ?? "", system, messages: b.messages ?? [], tools: b.tools ?? [], body: b, headers: req.headers };
         this.requests.push(fr);
@@ -48,6 +50,65 @@ export class FakeModel {
       });
     });
   }
+  /**
+   * The OpenAI Chat Completions side (xAI, OpenAI, Groq, Ollama...). The request
+   * is shown to the script in Anthropic's shape, so the same scripts and helpers
+   * work for both; `body` keeps the raw request.
+   */
+  private chat(req: IncomingMessage, res: ServerResponse, b: Record<string, unknown>) {
+    const raw = (b.messages ?? []) as { role: string; content?: unknown; tool_calls?: { id: string; function: { name: string; arguments: string } }[]; tool_call_id?: string }[];
+    const system = raw.filter((m) => m.role === "system").map((m) => String(m.content)).join("\n");
+    const messages: { role: string; content: unknown }[] = [];
+    for (const m of raw) {
+      if (m.role === "system") continue;
+      if (m.role === "tool") {
+        const block = { type: "tool_result", tool_use_id: m.tool_call_id, content: m.content };
+        const last = messages[messages.length - 1];
+        if (last?.role === "user" && Array.isArray(last.content)) (last.content as unknown[]).push(block); else messages.push({ role: "user", content: [block] });
+        continue;
+      }
+      if (m.role === "assistant") {
+        messages.push({ role: "assistant", content: [...(m.content ? [{ type: "text", text: m.content }] : []), ...(m.tool_calls ?? []).map((c) => ({ type: "tool_use", id: c.id, name: c.function.name, input: JSON.parse(c.function.arguments) }))] });
+        continue;
+      }
+      messages.push({ role: m.role, content: m.content });
+    }
+    const tools = ((b.tools ?? []) as { function: { name: string } }[]).map((t) => ({ name: t.function.name }));
+    const fr: FakeRequest = { path: req.url ?? "", system, messages, tools, body: b, headers: req.headers };
+    this.requests.push(fr);
+    let content: Block[];
+    try { content = this.script(fr); } catch (e) { res.writeHead(500, { "content-type": "application/json" }); res.end(JSON.stringify({ error: { message: String(e) } })); return; }
+    const textOut = content.filter((c) => c.type === "text").map((c) => (c as { text: string }).text).join("\n");
+    const calls = content.filter((c) => c.type === "tool_use").map((c) => {
+      const u = c as { id: string; name: string; input: unknown };
+      return { id: u.id.replace(/^toolu_/, "call_"), type: "function", function: { name: u.name, arguments: typeof u.input === "string" ? u.input : JSON.stringify(u.input) } };
+    });
+    const finish = calls.length ? "tool_calls" : "stop";
+    const usage = { prompt_tokens: 120, completion_tokens: 20, prompt_tokens_details: { cached_tokens: 20 } };
+    const reply = () => {
+      if (!b.stream) {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ id: `chatcmpl_${++n}`, object: "chat.completion", model: this.modelName, choices: [{ index: 0, finish_reason: finish, message: { role: "assistant", content: textOut || null, ...(calls.length ? { tool_calls: calls } : {}) } }], usage }));
+        return;
+      }
+      // Streamed: text and each call's arguments arrive in small pieces.
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      const send = (o: unknown) => res.write(`data: ${JSON.stringify(o)}\n\n`);
+      const base = { id: `chatcmpl_${++n}`, object: "chat.completion.chunk", model: this.modelName };
+      send({ ...base, choices: [{ index: 0, delta: { role: "assistant" } }] });
+      for (let i = 0; i < textOut.length; i += 7) send({ ...base, choices: [{ index: 0, delta: { content: textOut.slice(i, i + 7) } }] });
+      calls.forEach((c, index) => {
+        send({ ...base, choices: [{ index: 0, delta: { tool_calls: [{ index, id: c.id, type: "function", function: { name: c.function.name, arguments: "" } }] } }] });
+        for (let i = 0; i < c.function.arguments.length; i += 5) send({ ...base, choices: [{ index: 0, delta: { tool_calls: [{ index, function: { arguments: c.function.arguments.slice(i, i + 5) } }] } }] });
+      });
+      send({ ...base, choices: [{ index: 0, delta: {}, finish_reason: finish }] });
+      send({ ...base, choices: [], usage });
+      res.end("data: [DONE]\n\n");
+    };
+    const wait = this.delay(fr);
+    if (wait > 0) setTimeout(reply, wait); else reply();
+  }
+
   async start() {
     await new Promise<void>((r) => this.server.listen(0, "127.0.0.1", r));
     this.url = `http://127.0.0.1:${(this.server.address() as AddressInfo).port}`;

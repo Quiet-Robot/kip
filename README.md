@@ -60,7 +60,7 @@ else is the real Kip, and emails only go to the Outbox.
 ## Set it up for your business
 
 ```bash
-kip setup     # asks for your business name, an office password and your Claude API key
+kip setup     # asks for your business name, an office password and which AI model to use
 kip start     # then open http://localhost:8484
 ```
 
@@ -70,9 +70,12 @@ use **Kip** in the Start menu. Setup takes a minute. It asks for:
 1. **Your business name.**
 2. **An office password.** Everyone who uses Kip signs in with their own name
    and this password. Leave it blank and Kip makes one for you.
-3. **A Claude API key.** Kip uses Claude to think. Get a key at
-   [console.anthropic.com](https://console.anthropic.com) (Settings > API keys).
-   You can skip it and add it to `.env` later.
+3. **Which AI model to use, and its API key.** Claude is the default: get a
+   key at [console.anthropic.com](https://console.anthropic.com) (Settings >
+   API keys). You can also pick Grok, OpenAI, Groq, OpenRouter, Gemini and
+   others, or a model running on your own computer (see
+   [docs/MODELS.md](docs/MODELS.md)). You can skip the key and add it to
+   `.env` later.
 4. **Your documents folder** (default: `documents` inside your Kip folder,
    `~/Kip` or `%USERPROFILE%\Kip`). Put price sheets,
    policies, contracts and FAQs there as PDF, Word (.docx), text, Markdown, CSV
@@ -116,20 +119,29 @@ to change them.
 
 ## Which AI models Kip uses, and where your data goes
 
-Kip is open source and isn't locked to one AI company. Today it works with:
+Kip is open source and isn't locked to one AI company. Bring any model, and
+Kip's approvals and checks work the same way on it. It works with:
 
 * **Claude, through your own Anthropic account.** This is the default. Kip uses
   Claude Haiku for both the work and Kip Check, and you can set `model` in
   `kip.config.json` to Claude Sonnet or Claude Opus for harder work.
-* **A model on your own computer.** Any model server that speaks the Anthropic
-  Messages API (for example Ollama, vLLM, llama.cpp or LM Studio), set with
-  `KIP_LOCAL_MODEL_URL`. Work your data rules mark as private only goes to
-  this one. We haven't yet tested Kip with a real local model, so treat this as
-  early.
+* **Other hosted models:** Grok (xAI), OpenAI, Groq, OpenRouter, Google Gemini,
+  Mistral, DeepSeek, Together AI, or anything that speaks the OpenAI Chat
+  Completions API, with your own key for that provider.
+* **A model on your own computer:** Ollama, vLLM, llama.cpp or LM Studio. Work
+  your data rules mark as private only goes to this one. We haven't yet tested
+  Kip with a real local model, so treat this as early.
+
+You can mix them: Grok can do the work while Claude Haiku answers Kip Check,
+for example. Whatever model you pick, Kip Check's rules run in code, and any
+answer it can't verify asks a person, so a weaker model only means more
+questions for you, never more done without you. See
+[docs/MODELS.md](docs/MODELS.md) for setup examples.
 
 **Where your data goes.** Your documents, contacts, settings and activity
 record stay in your Kip folder. With the default setup, the only place Kip
-sends anything for AI work is Anthropic, using your own API key, and card,
+sends anything for AI work is Anthropic (or the provider you picked instead),
+using your own API key, and card,
 bank and Social Security numbers are hidden from it first. Nothing goes to
 Quiet Robot. A few things send data elsewhere only if you turn them on: the
 Email and Calendar plugins talk to your own mail and calendar provider,
@@ -163,7 +175,8 @@ All of these go in `.env` in your Kip folder (`kip folder` prints where it is). 
 | Want to... | Add |
 |---|---|
 | Run bigger calculations and file conversions in an isolated machine with no internet | `QR_API_KEY=` and `QR_BASE_URL=` for [Quiet Robot Sandboxes](https://quietrobot.ai) |
-| Keep sensitive work on your own computer | `KIP_LOCAL_MODEL_URL=` and `KIP_LOCAL_MODEL=` for any model server that speaks the Anthropic Messages API (for example Ollama or vLLM) |
+| Use Grok, OpenAI or another provider instead of Claude | `KIP_MODEL_PROVIDER=` (for example `xai`), `KIP_MODEL=` and that provider's key (for example `XAI_API_KEY=`). See [docs/MODELS.md](docs/MODELS.md) |
+| Keep sensitive work on your own computer | `KIP_LOCAL_MODEL_URL=` and `KIP_LOCAL_MODEL=` for a model server on this machine, or `models.local` in `kip.config.json` (Ollama, vLLM, llama.cpp, LM Studio). See [docs/MODELS.md](docs/MODELS.md) |
 | Let Kip use the JSON API | `KIP_API_TOKEN=` (any long random text) |
 | Let other computers on your network reach Kip | `HOST=0.0.0.0` (only on a network you trust) |
 | Run Kip on a server behind HTTPS | `KIP_HTTPS=1`. See [Run Kip on your own cloud server](docs/CLOUD.md) |
@@ -228,8 +241,8 @@ November 29, 2026. Prices change often, so check before you decide.
   plugins, and you can add your own as MCP servers.
 * **More kinds of work.** Phone answering, social media, SEO, websites and
   meeting notes are not things Kip does.
-* **Ready in a browser today.** Kip needs an install and a Claude API key until
-  hosted Kip is ready.
+* **Ready in a browser today.** Kip needs an install and an API key for an AI
+  model until hosted Kip is ready.
 * **A track record.** Most of these tools report thousands of customers or
   users. Kip is new (0.1.0) and still being tested with a live model.
 
@@ -269,8 +282,8 @@ something out of date? [Open an issue](https://github.com/Quiet-Robot/kip/issues
 | `kip: command not found` right after installing | Open a new terminal window so it picks up the `kip` command. |
 | `npm: command not found` (checkout only) | Install Node.js 22.13 or newer from [nodejs.org](https://nodejs.org), or use the installer above, which brings its own. |
 | `Kip needs Node.js 22.13 or newer` | Install the current Node.js from [nodejs.org](https://nodejs.org). |
-| "Kip has no AI model yet" on the home page | Add `ANTHROPIC_API_KEY=` to `.env` and restart Kip. |
-| "Claude didn't accept the API key" | Check the key in `.env`, then restart. |
+| "Kip has no AI model yet" on the home page | Add `ANTHROPIC_API_KEY=` (or your provider's key, see [docs/MODELS.md](docs/MODELS.md)) to `.env` and restart Kip. |
+| "Claude didn't accept the API key" (or "xAI Grok", "OpenAI"...) | Check the key the message names in `.env`, then restart. |
 | `EADDRINUSE` | Something else is using port 8484. Set `PORT=8485` in `.env`. |
 | Kip can't find a document | Make sure it's in your documents folder as a PDF, Word or text file, then restart Kip. Scanned PDFs with no text in them can't be read yet. |
 

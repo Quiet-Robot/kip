@@ -9,6 +9,7 @@ import { createInterface } from "node:readline/promises";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { parseEnv } from "node:util";
+import { PRESETS, providerId } from "@quietrobot/kip-core";
 
 const interactive = process.stdin.isTTY;
 const rl = interactive ? createInterface({ input: process.stdin, output: process.stdout }) : null;
@@ -34,8 +35,36 @@ if (password.length < 8) {
   madePassword = true;
 }
 
-console.log("\nKip uses Claude for its thinking. Get an API key at https://console.anthropic.com (Settings > API keys).");
-const apiKey = await ask("Claude API key (starts with sk-ant-, leave blank to add later)", env.ANTHROPIC_API_KEY ?? process.env.ANTHROPIC_API_KEY ?? "", true);
+// ---- which AI model ----
+// Claude is the default. Any provider in docs/MODELS.md works; this asks for the common ones.
+const LOCAL = ["ollama", "vllm", "llamacpp", "lmstudio"];
+const was = cfg?.models?.cloud?.provider ?? (cfg?.models?.local && !cfg?.models?.cloud ? cfg.models.local.provider ?? "local" : "claude");
+console.log("\nWhich AI should Kip think with?");
+console.log("  claude      Claude, from Anthropic (recommended)");
+console.log("  grok        Grok, from xAI");
+console.log("  openai      OpenAI's models");
+console.log("  groq, openrouter, gemini, mistral, deepseek, together");
+console.log("  ollama, vllm, llamacpp, lmstudio   a model running on this computer (nothing leaves it)");
+let provider = (await ask("AI provider", was)).toLowerCase();
+if (provider === "local") provider = "ollama";
+const id = providerId(provider);
+if (!id || id === "openai-compatible") {
+  console.log(`  I don't know "${provider}", so I'll use Claude. docs/MODELS.md shows how to add any other provider by hand.`);
+  provider = "claude";
+}
+const preset = id && id in PRESETS ? PRESETS[id] : undefined;
+let apiKey = "", keyEnv = "ANTHROPIC_API_KEY", modelName = "";
+if (providerId(provider) === "anthropic") {
+  console.log("\nGet a Claude API key at https://console.anthropic.com (Settings > API keys).");
+  apiKey = await ask("Claude API key (starts with sk-ant-, leave blank to add later)", env.ANTHROPIC_API_KEY ?? process.env.ANTHROPIC_API_KEY ?? "", true);
+} else if (preset?.keyEnv) {
+  keyEnv = preset.keyEnv;
+  apiKey = await ask(`\n${preset.label} API key (leave blank to add later as ${keyEnv} in .env)`, env[keyEnv] ?? process.env[keyEnv] ?? "", true);
+  modelName = await ask(`Model name, as ${preset.label} lists it`, cfg?.models?.cloud?.model ?? "");
+} else if (preset) {
+  keyEnv = "";
+  modelName = await ask(`\nModel name, as ${preset.label} lists it (for example the name you pulled)`, cfg?.models?.local?.model ?? "");
+}
 
 const documents = await ask("\nFolder with your documents (price sheets, policies, FAQs)", cfg?.documents ?? "./documents");
 const hasPlugins = (cfg?.integrations ?? []).some((i: { use?: string }) => i.use);
@@ -47,7 +76,7 @@ const out: Record<string, string> = {
   ...Object.fromEntries(Object.entries(env).filter(([, v]) => v !== undefined)) as Record<string, string>,
   KIP_PASSWORD: password,
   KIP_SECRET: env.KIP_SECRET || randomBytes(24).toString("base64url"),
-  ANTHROPIC_API_KEY: apiKey,
+  ...(keyEnv ? { [keyEnv]: apiKey } : {}),
 };
 out.PORT ||= "8484";
 out.HOST ||= "127.0.0.1";
@@ -56,7 +85,7 @@ const lines = [
   ...Object.entries(out).map(([k, v]) => `${k}=${/[\s#"']/.test(v) ? JSON.stringify(v) : v}`),
   "",
   "# Optional:",
-  ...["KIP_LOCAL_MODEL_URL", "KIP_LOCAL_MODEL", "QR_API_KEY", "QR_BASE_URL", "KIP_API_TOKEN"].filter((k) => !(k in out)).map((k) => `# ${k}=`),
+  ...["ANTHROPIC_API_KEY", "XAI_API_KEY", "OPENAI_API_KEY", "KIP_LOCAL_MODEL_URL", "KIP_LOCAL_MODEL", "QR_API_KEY", "QR_BASE_URL", "KIP_API_TOKEN"].filter((k) => !(k in out)).map((k) => `# ${k}=`),
 ];
 writeFileSync(".env", lines.join("\n") + "\n");
 try { chmodSync(".env", 0o600); } catch { /* not supported on this system */ }
@@ -72,6 +101,14 @@ const config = cfg ?? {
   integrations: [],
 };
 config.business = { ...(config.business ?? {}), name: business };
+if (providerId(provider) !== providerId(was) || !cfg) {
+  if (providerId(provider) === "anthropic") config.models = { ...(config.models ?? {}), cloud: { model: "claude-haiku-5-5", deciderModel: "claude-haiku-5-5", effort: "high", checkerEffort: "medium" } };
+  else if (LOCAL.includes(providerId(provider)!)) config.models = { local: { provider: providerId(provider), model: modelName || "set-your-model-name" } };
+  else config.models = { ...(config.models ?? {}), cloud: { provider: providerId(provider), model: modelName || "set-your-model-name" } };
+} else if (modelName) {
+  const route = LOCAL.includes(providerId(provider)!) ? "local" : "cloud";
+  config.models[route] = { ...(config.models[route] ?? {}), model: modelName };
+}
 config.documents = documents;
 // Free plugins: each works in its own folder, and anything that changes a file asks first.
 // Email and calendar need passwords; docs/PLUGINS.md shows how to add them.
@@ -103,7 +140,7 @@ sheets, policies, contracts and FAQs (PDF, Word, text, Markdown, CSV or HTML).
 
 console.log(`
 Done. Kip is set up for ${business}.
-${madePassword ? `\n  Your office password is:  ${password}\n  (It's saved in .env. Share it only with people who should use Kip.)\n` : ""}${apiKey ? "" : "\n  No Claude key yet: add ANTHROPIC_API_KEY to .env when you have one.\n"}
+${madePassword ? `\n  Your office password is:  ${password}\n  (It's saved in .env. Share it only with people who should use Kip.)\n` : ""}${apiKey || !keyEnv ? "" : `\n  No API key yet: add ${keyEnv} to .env when you have one.\n`}${modelName || providerId(provider) === "anthropic" ? "" : "\n  No model name yet: set it under \"models\" in kip.config.json (see docs/MODELS.md).\n"}
 ${plugins ? "Spreadsheets, documents and invoices are on. Put your Excel and CSV files in ./spreadsheets.\nTo connect email or a calendar, see docs/PLUGINS.md.\n" : ""}
 Start Kip with:   ${cmd("start")}
 `);

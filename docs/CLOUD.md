@@ -17,7 +17,7 @@ HTTPS, that starts by itself when the server restarts.
 * **A Linux server.** Ubuntu 24.04 with 2 GB of memory is plenty. Any
   provider works. Choose a region near you.
 * **A domain name** you can add a DNS record to, for example `kip.yourbusiness.com`.
-* **Your Claude API key** from [console.anthropic.com](https://console.anthropic.com).
+* **An API key for your AI model:** Claude from [console.anthropic.com](https://console.anthropic.com), or another provider (see [MODELS.md](MODELS.md)).
 
 ## 1. Point your domain at the server
 
@@ -37,8 +37,8 @@ curl -fsSL https://raw.githubusercontent.com/Quiet-Robot/kip/main/install.sh | K
 ~/.kip/bin/kip setup
 ```
 
-`kip setup` asks for your business name, an office password and your Claude
-API key. Your settings and documents live in `/home/kip/Kip`.
+`kip setup` asks for your business name, an office password and which AI
+model to use, with its API key. Your settings and documents live in `/home/kip/Kip`.
 
 Put your documents in `/home/kip/Kip/documents`. You can copy them up with
 `scp`, or with an SFTP app like FileZilla or Cyberduck.

@@ -127,14 +127,14 @@ export class Engine {
       return fail(`Kip won't work with ${kinds}. Remove them and try again.`);
     }
     if (!this.o.models.has("cloud") && !this.o.models.has("local")) {
-      return fail("Kip has no AI model yet. Add your Claude API key to the .env file as ANTHROPIC_API_KEY, then restart Kip.");
+      return fail("Kip has no AI model yet. Add an API key to the .env file (ANTHROPIC_API_KEY for Claude, or see docs/MODELS.md for Grok, OpenAI and others), then restart Kip.");
     }
     if (!this.o.models.has(route)) {
       return fail(route === "local"
         ? (strictest === "keep_local"
           ? "This contains data your rules keep on this computer, but no local model is set up, so Kip can't work on it."
           : "This job runs on a local model, but none is set up. Add KIP_LOCAL_MODEL_URL to .env.")
-        : "This job needs Claude, but no API key is set up. Add ANTHROPIC_API_KEY to .env.");
+        : "This job needs a cloud model, but no API key is set up. Add one to .env (ANTHROPIC_API_KEY for Claude, or see docs/MODELS.md).");
     }
 
     const redactions: Record<string, string> = {};

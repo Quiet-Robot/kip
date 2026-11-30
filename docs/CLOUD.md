@@ -133,7 +133,7 @@ ports there.
 |---|---|
 | See if Kip is running | `systemctl status kip` |
 | Read Kip's messages | `journalctl -u kip -n 100` |
-| Restart after changing `.env` or `kip.config.json`, or adding documents | `systemctl restart kip` |
+| Restart after changing `.env` or `kip.config.json` (new documents are picked up on their own) | `systemctl restart kip` |
 | Update Kip | `su - kip -c "~/.kip/bin/kip update"` then `systemctl restart kip` |
 | Update the server | `apt update && apt upgrade -y` |
 

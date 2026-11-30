@@ -5,6 +5,10 @@ All notable changes to Kip are listed here. Kip follows
 
 ## Unreleased
 
+- **Documents stay in step with the folder.** Files you add to or change in
+  the documents folder are searchable within a few seconds, without a
+  restart. Files you delete drop out of search, so Kip can't quote a price
+  sheet that's gone. Only new and changed files are read again.
 - **The record check.** Kip Check now asks when an action is aimed at the
   wrong record: a name a letter or two off the one you wrote ("Barker" for
   "Baker"), a file from a look-alike client's folder, or an edit that would

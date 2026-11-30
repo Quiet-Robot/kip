@@ -98,6 +98,11 @@ create table if not exists tool_rules (
   changed_at text not null
 );
 create virtual table if not exists docs using fts5(path unindexed, title, body, tokenize='porter unicode61');
+create table if not exists doc_files (
+  path text primary key,             -- a file from the documents folder, as stored in docs.path
+  mtime_ms real not null,
+  size integer not null
+);
 `;
 
 export type Db = DatabaseSync;
@@ -106,7 +111,12 @@ export function openDb(path: string): Db {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   const db = new DatabaseSync(path);
   db.exec("pragma journal_mode = wal; pragma foreign_keys = on;");
+  const hadDocFiles = !!db.prepare("select 1 from sqlite_master where name = 'doc_files'").get();
   db.exec(SCHEMA);
+  // Added after 0.1.0. Before it, every document came from the documents
+  // folder, so mark them all as folder files; the next index reads them again
+  // and drops the ones that were removed from the folder.
+  if (!hadDocFiles) db.exec("insert or ignore into doc_files (path, mtime_ms, size) select path, -1, -1 from docs");
   // Added after 0.1.0. Contacts saved before it were entered by the business,
   // so they start out trusted; see save_contact for what "verified" means.
   const cols = db.prepare("pragma table_info(contacts)").all() as { name: string }[];

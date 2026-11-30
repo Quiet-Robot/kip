@@ -36,14 +36,26 @@ export interface TurnRequest {
   model?: string;
   /** A Kip Check turn: the model must answer by calling this one tool. */
   decideTool?: string;
+  /**
+   * Prompt caching. "fixed" caches the tools and system prompt (the same on
+   * every call, e.g. Kip Check's question). "conversation" also caches the
+   * history so far, for multi-step runs. Cache reads cost a tenth of normal
+   * input; a write costs 1.25x, and entries last 5 minutes after last use.
+   */
+  cache?: "fixed" | "conversation";
 }
 
 export interface Turn {
   content: Anthropic.ContentBlock[];
   stopReason: string | null;
   model: string;
+  /** Input tokens billed at the full price (not read from or written to the cache). */
   inputTokens: number;
   outputTokens: number;
+  /** Input tokens read from the prompt cache (a tenth of the price). */
+  cacheReadTokens?: number;
+  /** Input tokens written to the prompt cache (1.25x the price). */
+  cacheWriteTokens?: number;
   /** How long the call took, in milliseconds. */
   ms: number;
 }
@@ -110,20 +122,15 @@ export class Models {
         const res = await this.cloudClient.messages.create({
           model,
           max_tokens: req.maxTokens ?? 1024,
-          system: req.system,
+          system: systemFor(req),
           messages: req.messages,
           tools: req.tools.map((t) => ({ ...t, strict: true })) as Anthropic.Tool[],
           tool_choice: { type: "tool", name: req.decideTool },
           thinking: { type: "disabled" },
           output_config: { effort: "low" },
+          ...(req.cache === "conversation" ? { cache_control: { type: "ephemeral" as const } } : {}),
         });
-        return {
-          content: res.content,
-          stopReason: res.stop_reason,
-          model: res.model,
-          inputTokens: res.usage.input_tokens,
-          outputTokens: res.usage.output_tokens,
-        };
+        return { content: res.content, stopReason: res.stop_reason, model: res.model, ...usage(res.usage) };
       }
       // Server-side fallbacks: if Claude declines on a policy ground, the API
       // retries on a fallback model inside the same call. Haiku has no
@@ -132,19 +139,14 @@ export class Models {
       const res = await this.cloudClient.beta.messages.create({
         model,
         max_tokens: req.maxTokens ?? 16000,
-        system: req.system,
+        system: systemFor(req),
         messages: req.messages as Anthropic.Beta.BetaMessageParam[],
         tools: req.tools as Anthropic.Beta.BetaTool[],
         output_config: { effort: req.effort ?? this.config.cloud?.effort ?? "high" },
         ...(haiku ? {} : { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }),
+        ...(req.cache === "conversation" ? { cache_control: { type: "ephemeral" as const } } : {}),
       });
-      return {
-        content: res.content as unknown as Anthropic.ContentBlock[],
-        stopReason: res.stop_reason,
-        model: res.model,
-        inputTokens: res.usage.input_tokens,
-        outputTokens: res.usage.output_tokens,
-      };
+      return { content: res.content as unknown as Anthropic.ContentBlock[], stopReason: res.stop_reason, model: res.model, ...usage(res.usage) };
     }
     if (!this.localClient) throw new Error("No local model is set up for this install.");
     const res = await this.localClient.messages.create({
@@ -162,6 +164,16 @@ export class Models {
       outputTokens: res.usage?.output_tokens ?? 0,
     };
   }
+}
+
+/** The system prompt, marked for caching when asked (this caches the tools too, which come first). */
+function systemFor(req: TurnRequest): string | Anthropic.TextBlockParam[] {
+  if (!req.cache) return req.system;
+  return [{ type: "text", text: req.system, cache_control: { type: "ephemeral" } }];
+}
+
+function usage(u: { input_tokens: number; output_tokens: number; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null }) {
+  return { inputTokens: u.input_tokens, outputTokens: u.output_tokens, cacheReadTokens: u.cache_read_input_tokens ?? 0, cacheWriteTokens: u.cache_creation_input_tokens ?? 0 };
 }
 
 /** Turns API errors into a sentence an office manager can act on. */

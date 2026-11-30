@@ -35,32 +35,57 @@ export async function documentText(path: string): Promise<string | null> {
  * Indexes a folder of the business's documents into full-text search: text
  * files, PDFs and Word (.docx) files. Scanned PDFs without a text layer are
  * skipped, since they have no text to read.
+ *
+ * Safe to run again at any time: files that haven't changed since the last
+ * run are left as they are, changed files are read again, and files that
+ * were removed from the folder (or can no longer be read) drop out of search,
+ * so Kip never quotes a price sheet that's gone. Documents added some other
+ * way (addDocument) are left alone.
  */
-export async function indexFolder(db: Db, folder: string): Promise<{ indexed: number; skipped: number; problems: string[] }> {
-  let indexed = 0, skipped = 0;
+export async function indexFolder(db: Db, folder: string): Promise<{ indexed: number; unchanged: number; removed: number; skipped: number; problems: string[] }> {
+  let indexed = 0, unchanged = 0, skipped = 0;
   const problems: string[] = [];
+  const seen = new Set<string>();
+  const known = new Map(all<{ path: string; mtime_ms: number; size: number }>(db, "select path, mtime_ms, size from doc_files").map((r) => [r.path, r]));
   const walk = async (dir: string) => {
-    for (const name of readdirSync(dir)) {
+    let names: string[];
+    try { names = readdirSync(dir); } catch { return; }
+    for (const name of names) {
       if (name.startsWith(".") || name.startsWith("~$")) continue;
       const p = join(dir, name);
-      const st = statSync(p);
+      let st;
+      try { st = statSync(p); } catch { continue; }
       if (st.isDirectory()) { await walk(p); continue; }
       const ext = extname(name).toLowerCase();
       const limit = DOC_EXT.has(ext) ? 25_000_000 : 2_000_000;
       if ((!TEXT_EXT.has(ext) && !DOC_EXT.has(ext)) || st.size > limit) { skipped++; continue; }
+      const rel = relative(folder, p);
+      const before = known.get(rel);
+      if (before && before.mtime_ms === st.mtimeMs && before.size === st.size) { seen.add(rel); unchanged++; continue; }
+      // Remembered even when it can't be read, so a big scanned PDF isn't read again until it changes.
+      seen.add(rel);
+      run(db, "insert into doc_files (path, mtime_ms, size) values (?,?,?) on conflict(path) do update set mtime_ms = excluded.mtime_ms, size = excluded.size", rel, st.mtimeMs, st.size);
       try {
         const text = (await documentText(p))?.trim();
-        if (!text) { skipped++; problems.push(`${relative(folder, p)}: no readable text (a scanned page?)`); continue; }
-        addDocument(db, relative(folder, p), name, text);
+        if (!text) { skipped++; problems.push(`${rel}: no readable text (a scanned page?)`); run(db, "delete from docs where path = ?", rel); continue; }
+        addDocument(db, rel, name, text);
         indexed++;
       } catch (err) {
         skipped++;
-        problems.push(`${relative(folder, p)}: ${(err as Error).message.slice(0, 120)}`);
+        problems.push(`${rel}: ${(err as Error).message.slice(0, 120)}`);
+        run(db, "delete from docs where path = ?", rel);
       }
     }
   };
   await walk(folder);
-  return { indexed, skipped, problems };
+  let removed = 0;
+  for (const path of known.keys()) {
+    if (seen.has(path)) continue;
+    run(db, "delete from docs where path = ?", path);
+    run(db, "delete from doc_files where path = ?", path);
+    removed++;
+  }
+  return { indexed, unchanged, removed, skipped, problems };
 }
 
 export function addDocument(db: Db, path: string, title: string, body: string) {

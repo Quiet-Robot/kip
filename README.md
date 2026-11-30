@@ -5,6 +5,14 @@ things up in your own documents and contacts, works out numbers, drafts emails
 and updates your records. It runs on your own computer, and it stops and asks
 before anything important happens.
 
+**Kip isn't an AI model. It's the app around one,** what developers call an
+*agent harness*. The model (Claude Haiku by default, or one on your own
+computer) does the reading, reasoning and writing. Kip does everything else:
+it gives the model your documents, contacts and notes, hands it tools and
+integrations, runs every action through *Kip Check* (fixed rules plus a fast
+safety check), waits for a person when it should, and keeps a record of every
+step. Change the model and your rules, approvals and records stay the same.
+
 ![Kip asking for an OK before sending an email](docs/screenshots/run-desktop.png)
 
 ## Try it in two minutes
@@ -116,7 +124,10 @@ to change them.
 
 ## Which AI models Kip uses, and where your data goes
 
-Kip is open source and isn't locked to one AI company. Today it works with:
+Kip is the harness; the model is the part you choose. Kip brings your data, the
+tools, Kip Check and the approvals, and sends only the thinking and writing to
+the model. Kip is open source and isn't locked to one AI company. Today it
+works with:
 
 * **Claude, through your own Anthropic account.** This is the default. Kip uses
   Claude Haiku for both the work and Kip Check, and you can set `model` in
@@ -235,7 +246,7 @@ November 29, 2026. Prices change often, so check before you decide.
 
 | | Kip | Lindy | Sintra | Marblism | Zapier Agents |
 |---|---|---|---|---|---|
-| What it is | AI helper for a business's routine jobs, asks before anything important | AI assistant for work in Slack, email and iMessage | 12 AI employees for marketing, admin and strategy | AI employees for email, social, SEO, phone, website and legal | AI agents on Zapier's automation platform |
+| What it is | AI helper app (agent harness) for a business's routine jobs, asks before anything important | AI assistant for work in Slack, email and iMessage | 12 AI employees for marketing, admin and strategy | AI employees for email, social, SEO, phone, website and legal | AI agents on Zapier's automation platform |
 | Where it runs | Your computer or your own cloud account | Online | Online | Online | Online |
 | Price to start | Free; you pay your AI provider | $29.99/month per user after $50 of free credits | $97/month, or $52/month paid yearly | $24/month paid yearly, $44 monthly | Free for 400 activities/month; Pro $33.33/month paid yearly |
 | Connects to | 5 free plugins plus your own MCP servers | 3,000+ integrations | 1,000+ integrations | Email, calendars, social networks, your website | 9,000+ apps |
@@ -243,7 +254,7 @@ November 29, 2026. Prices change often, so check before you decide.
 
 | | Kip | n8n | Activepieces | OpenClaw |
 |---|---|---|---|---|
-| What it is | AI helper for a business's routine jobs | Workflow automation with AI agents; you build each workflow | Workflow automation with AI agents; you build each flow | Personal AI assistant you message from chat apps |
+| What it is | AI helper app (agent harness) for a business's routine jobs | Workflow automation with AI agents; you build each workflow | Workflow automation with AI agents; you build each flow | Personal AI assistant you message from chat apps |
 | License | Apache 2.0 | Sustainable Use License (fair-code, not open source by n8n's own description) | MIT core; some business features need a paid license | MIT |
 | Run it yourself | Yes, free | Yes, free (Community Edition) | Yes | Yes |
 | Hosted for you | Coming soon | From €20/month paid yearly | Free plan; $20/month flat for up to 5 people | None |

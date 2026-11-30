@@ -1,6 +1,9 @@
 # Kip architecture
 
-Kip is a private AI helper for a small business. It does routine office work
+Kip is an agent harness: a private AI helper app for a small business, built
+around a model it doesn't own. The model reads, reasons and writes; Kip owns
+the data, tools, integrations, approval flow, Kip Check and the activity log,
+so any model can be swapped in without changing what Kip allows. It does routine office work
 (quotes, new inquiries, follow-ups, finding things in documents) and stops for
 a person before anything important. It runs on the client's own box or in
 their own cloud account. Code it writes runs in Quiet Robot Sandboxes.

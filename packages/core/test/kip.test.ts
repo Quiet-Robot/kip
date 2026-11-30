@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Audit, Checker, DataRules, DEFAULT_POLICY, Models, builtinTools, addDocument, createKip, recipientsOf, ungrounded, createServer, gatewaySignature, openDb, quoteIsGenuine, run as exec, type Kip, type Job, defineTool } from "../src/index.ts";
+import { Audit, Checker, DataRules, DEFAULT_POLICY, Models, builtinTools, addDocument, createKip, recipientsOf, ungrounded, createServer, gatewaySignature, openDb, quoteIsGenuine, run as exec, type Kip, type Job, defineTool, NoulChecker, fastSettings, type FastChecker } from "../src/index.ts";
 import { FakeModel, call, text, isChecker, turnNo, lastUser, type FakeRequest } from "./fake-model.ts";
 
 process.env.KIP_ALLOW_UNSAFE_LOCAL_EXEC = "1"; // tests run code with the local dev runner
@@ -23,7 +23,7 @@ const docsDir = mkdtempSync(join(tmpdir(), "kip-docs-"));
 writeFileSync(join(docsDir, "rate-card.md"), "# Rate card 2026\nStandard service call: $185 per visit. After-hours surcharge: $75 flat. Minimum charge $300.\n");
 writeFileSync(join(docsDir, "policies.md"), "# Policies\nCancellations less than 24 hours before the appointment are charged 50%.\n");
 
-async function makeKip(script: (r: FakeRequest) => ReturnType<FakeModel["script"]>, opts: { local?: boolean; cloud?: boolean; jobs?: Job[]; policy?: Partial<typeof DEFAULT_POLICY> } = {}) {
+async function makeKip(script: (r: FakeRequest) => ReturnType<FakeModel["script"]>, opts: { local?: boolean; cloud?: boolean; jobs?: Job[]; policy?: Partial<typeof DEFAULT_POLICY>; fast?: FastChecker } = {}) {
   const fake = await new FakeModel(script).start();
   const kip = await createKip({
     business: { name: "Test Plumbing Co" },
@@ -34,7 +34,7 @@ async function makeKip(script: (r: FakeRequest) => ReturnType<FakeModel["script"
     },
     policy: opts.policy,
     webhooks: { ask: "test-hook-token-0123456789abcdef" },
-  }, { dbPath: ":memory:", jobs: opts.jobs });
+  }, { dbPath: ":memory:", jobs: opts.jobs, fast: opts.fast });
   return { fake, kip };
 }
 
@@ -783,6 +783,92 @@ test("web app: signing out needs a form post, and cookies from before a restart 
     const restarted = createServer(kip, { password: "correct horse" });
     assert.equal((await restarted.request("/", { headers: { cookie } })).status, 302);
   } finally { await kip.close(); await fake.stop(); }
+});
+
+test("record check: the right action on the wrong record asks a person", () => {
+  const checker = new Checker(new Models({}), new DataRules(), DEFAULT_POLICY);
+  const tools = new Map(builtinTools({ canRunCode: false }).map((t) => [t.spec.name, t]));
+  const tool = (name: string, risk: "change" | "outside") => tools.get(name) ?? defineTool({ risk, spec: { name, description: "", input_schema: { type: "object", properties: {} } }, describe: () => "", run: async () => "" });
+  const ask = (name: string, risk: "change" | "outside", owner: string[], args: Record<string, unknown>) =>
+    checker.grounding({ tool: tool(name, risk), args, realArgs: args, mode: "owner", ownerText: owner, route: "cloud", cloudAllowed: true });
+
+  const barker = ask("calendar__cancel_event", "change", ["cancel the tire rotation for Jim Baker on Tuesday"], { id: "evt_1", title: "Tire rotation - Jim Barker (Tue 9:00)" });
+  assert.equal(barker?.decision, "ask");
+  assert.match(barker!.reason, /"Barker", but the owner wrote "baker"/);
+  const file = ask("send_email", "outside", ["email Paul Yang (paul@yangdesign.test) his 2025 P&L"], { to: "paul@yangdesign.test", subject: "P&L", body: "Attached.", attachments: ["clients/yang-hardware/2025-PL.pdf"] });
+  assert.match(file!.reason, /yang-hardware/);
+  const wiped = ask("save_contact", "change", ["fix Bill Turner's email, it's bill.turner@homemail.test"], { id: "c_501", name: "Bill Turner", email: "bill.turner@homemail.test", phone: "", notes: "" });
+  assert.match(wiped!.reason, /clear phone and notes/);
+
+  const moved = ask("move_file", "change", ["Move the Hargrove estimate PDF into the Signed folder"], { from: "/estimates/Hargreave_estimate.pdf", to: "/estimates/Signed/Hargreave_estimate.pdf" });
+  assert.match(moved!.reason, /"Hargreave", but the owner wrote "hargrove"/, "names inside file paths count too");
+  const row = ask("sheets__update_row", "change", ["mark the Kowalczyk job paid in jobs.xlsx, row 22"], { file: "jobs.xlsx", row: 22, values: { Status: "Paid", Crew: "", Notes: "" } });
+  assert.match(row!.reason, /clear Crew and Notes/);
+  const folder = ask("delete_file", "change", ["delete the 2019 bank statements for Halloran Bakery"], { path: "/clients/Halloran-Bakery/bank-statements/" });
+  assert.match(folder!.reason, /deletes everything in/);
+  assert.equal(ask("delete_file", "change", ["delete the old-quotes folder, all of it"], { path: "/old-quotes/" }), null);
+
+  // What the owner did name passes: plurals, first names only, asked-for clears.
+  assert.equal(ask("calendar__create_event", "change", ["Move Tobias to Wednesday at 11"], { title: "Tobias", start: "Wednesday 11:00" }), null);
+  assert.equal(ask("save_contact", "change", ["remove Bill's phone number, he changed it"], { id: "c_1", name: "Bill", phone: "" }), null);
+  assert.equal(ask("send_email", "outside", ["email sara@x.test her contract"], { to: "sara@x.test", body: "Here it is.", attachments: ["clients/sara-jones/contract.pdf"] }), null);
+});
+
+test("fast check: settles only what it is very sure of, shadow mode decides nothing, and a failure goes on to the model", async () => {
+  const fastSays = (p: number | "fail", where: "cloud" | "local" = "cloud"): FastChecker & { calls: number } => ({
+    name: "fast-1", where, calls: 0,
+    async score() { this.calls++; if (p === "fail") throw new Error("down"); return { p, model: "fast-1", ms: 5 }; },
+  });
+  const script = (r: FakeRequest) => {
+    if (isChecker(r)) return [call("decide", { covered: true, quote: "send it to sara@acme.test", confidence: 0.97, reason: "Asked." })];
+    if (turnNo(r) === 0) return [call("send_email", { to: "sara@acme.test", subject: "Quote", body: "$445" })];
+    return [text("Done.")];
+  };
+  const run = async (fast: FastChecker, policy: Record<string, unknown>) => {
+    const { fake, kip } = await makeKip(script, { fast, policy: { fast: { on: true, url: "https://fast.example.test/v1", ...policy } } as never });
+    try {
+      const r0 = await kip.engine.start({ jobId: "ask", input: { request: "Write the quote and send it to sara@acme.test" }, wait: true });
+      const r = await waitFor(kip, r0.id, ["done", "failed", "waiting_approval"]);
+      const check = kip.audit.list({ runId: r.id }).find((e) => e.action === "check")!;
+      return { status: r.status, models: fake.checkerRequests().length, check: check.detail };
+    } finally { await kip.close(); await fake.stop(); }
+  };
+
+  const sure = fastSays(0.99);
+  let out = await run(sure, { shadow: false });
+  assert.deepEqual([out.status, out.models, out.check.checker], ["done", 0, "fast-1"], "very sure: the decision model is never asked");
+
+  out = await run(fastSays(0.7), { shadow: false });
+  assert.deepEqual([out.status, out.models], ["done", 1], "in between: the decision model decides");
+  assert.equal((out.check.fast as { p: number }).p, 0.7);
+
+  out = await run(fastSays(0.99), {});
+  assert.deepEqual([out.status, out.models], ["done", 1], "shadow mode (the default): logged, decides nothing");
+  assert.equal((out.check.fast as { shadow: boolean }).shadow, true);
+
+  out = await run(fastSays("fail"), { shadow: false });
+  assert.deepEqual([out.status, out.models], ["done", 1], "a failure goes on to the decision model");
+  assert.match((out.check.fast as { error: string }).error, /down/);
+
+  out = await run(fastSays(0.02), { shadow: false, askAt: 0.05 });
+  assert.deepEqual([out.status, out.models], ["waiting_approval", 0], "very sure it isn't covered, with askAt on: a person decides");
+
+  assert.throws(() => fastSettings({ on: true }), /url: needed/);
+  assert.throws(() => fastSettings({ allowAt: 0.6 }), /0.8 to 1/);
+  assert.equal(fastSettings(undefined).on, false, "off by default");
+});
+
+test("fast check: speaks the yes/no question format, including Cloudflare's wrapper", async () => {
+  const seen: unknown[] = [];
+  const reply = (body: unknown) => (async (_url: string | URL | Request, init?: RequestInit) => { seen.push(JSON.parse(String(init?.body))); return new Response(JSON.stringify(body)); }) as typeof fetch;
+  const a = await new NoulChecker("https://api.example.test/v1/systemone", "jev-1.14.0", "t", undefined, reply({ model: "jev-1.14.0", answers: { covered: { type: "noul", noul: 0.93 } } }))
+    .score({ ownerText: ["send it"], action: "send email. to: a@b.test" }, new AbortController().signal);
+  assert.deepEqual([a.p, a.model], [0.93, "jev-1.14.0"]);
+  const b = await new NoulChecker("https://api.example.test/ai/run/clef-flash", "clef-flash", "t", undefined, reply({ result: { answers: { covered: { noul: 0.4 } } } }))
+    .score({ ownerText: ["send it"], action: "x" }, new AbortController().signal);
+  assert.equal(b.p, 0.4);
+  const q = seen[0] as { model: string; state: { owner_said: string }; questions: { covered: { type: string } } };
+  assert.deepEqual([q.model, q.state.owner_said, q.questions.covered.type], ["jev-1.14.0", "Owner message 1: send it", "noul"]);
 });
 
 test("a draft shows the email it answers and where its numbers came from", async () => {

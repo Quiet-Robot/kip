@@ -104,11 +104,23 @@ rules.
 An `arg` test takes one comparison: `is`, `in` (a list), `contains`,
 `startsWith`, `endsWith`, `matches` (a pattern), `over`, `under`, `atLeast`,
 `atMost`, or `present` (true or false). Text comparisons ignore case. Numbers
-are read from text like `"$1,250.00"`; anything else is "can't tell". Use dots
-for nested arguments (`"values.status"`, `"lines.0.amount"`) and `*` for every
-item of a list (`"items.*.unit_price"`). When an argument is a list (several
-recipients, every line's price), every item must pass, so "any line over
-$2,000" is written `{ "not": { "arg": "items.*.unit_price", "atMost": 2000 } }`.
+are read from text like `"$1,250.00"`; anything else, including a number
+written another way like `"1.250,00"`, is "can't tell". Use dots for nested
+arguments (`"values.status"`, `"lines.0.amount"`) and `*` for the items of a
+list (`"items.*.unit_price"`).
+
+When an argument is a list (several recipients, every line's price), the test
+is read the careful way, like a command test:
+
+| In a rule that | the test is yes when |
+|---|---|
+| refuses or asks | **any one** item passes |
+| allows | **every** item passes |
+
+Under a `not`, the two swap. So a refuse rule for mail to `@rival.com` still
+refuses when one of three recipients is there, an allow rule for mail to
+`@acme.com` allows only when all of them are, and "ask about any line over
+$2,000" is simply `{ "arg": "items.*.unit_price", "over": 2000 }`.
 
 Start each rule with a `tool` or `risk` test so it only applies where you mean
 it to. Kip won't start if a rule has a mistake, and the error says where.
@@ -137,8 +149,8 @@ test is read the careful way:
 
 | In a rule that | the test is yes when |
 |---|---|
-| refuses or asks | **any one** command matches. The program counts by its name, so `/bin/rm` and `sudo rm` are both `rm` |
-| allows | **every** command matches, word for word, with nothing in front |
+| refuses or asks | **any one** command matches. The program counts by its name, so `/bin/rm`, `sudo rm` and `then rm` are all `rm` |
+| allows | **every** command matches, word for word, with nothing in front, and none sends its output over a file (`echo x > notes.txt` is "can't tell"; `2>&1` and `> /dev/null` are fine) |
 
 Under a `not`, the two swap. So an allow rule for `ls` never lets
 `ls && rm -rf old` through, and a refuse rule for `rm` catches it.
@@ -180,7 +192,10 @@ way as the rule, so an allow rule for `ls` can list `ls; rm x` under
 The fast check is a small, quick yes/no model asked before Kip Check's
 decision model. When it is very sure your words cover an action, the action
 runs without waiting for the decision model; anything less sure goes on to
-the decision model as before. It's off unless you turn it on:
+the decision model as before. The fast check doesn't read your written rules
+(`ownerRules`), so if you have any it can hold an action but not let one run;
+the decision model, which does read them, still decides. It's off unless you
+turn it on:
 
 ```json
 "policy": {
@@ -329,6 +344,10 @@ curl -s http://localhost:8787/api/decide \
   what "not sure" means.
 - `threshold` (0 to 1) sets how sure it must be. The default is
   `policy.threshold` (0.8).
+
+`policy.threshold` itself is a number from 0.5 to 1. Kip won't start with
+anything else there, or with a wrong kind of value in `alwaysAsk`, `blocked`,
+`autoAllow`, `ownerRules` or `backgroundMaySend`.
 - Send `{ "questions": [ ... ] }` with up to 20 questions to have them answered
   at the same time; it takes about as long as the slowest one. Give each an
   `id` to match the answers.

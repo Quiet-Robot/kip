@@ -42,12 +42,17 @@ test("logic: tests on an action answer yes, no, or can't tell", () => {
   assert.equal(ev({ arg: "to", over: 10 }), null, "an address is not a number: can't tell");
   assert.equal(ev({ arg: "missing", present: true }), false, "present never can't tell");
   assert.equal(ev({ arg: "lines.1.total", is: 90 }), true, "dotted paths reach into lists");
-  assert.equal(ev({ arg: "lines.*.total", under: 100 }), true, "* tests every item");
-  assert.equal(ev({ arg: "lines.*.total", over: 50 }), false, "one item at 40 fails it");
-  assert.equal(ev({ any: [{ arg: "lines.*.total", over: 50 }, { arg: "lines.*.total", under: 50 }] }), false, "all over 50 or all under 50: neither");
+  assert.equal(ev({ arg: "lines.*.total", under: 100 }), true, "* tests the items of a list");
+  // A list is read the careful way: one item is enough to hold or refuse, every item must pass to allow.
+  assert.equal(ev({ arg: "lines.*.total", over: 50 }), true, "leaning yes (block and ask rules): one line over 50 is enough");
+  assert.equal(evaluate({ arg: "lines.*.total", over: 50 }, facts(), "no"), false, "leaning no (allow rules): the line at 40 fails it");
+  assert.equal(evaluate({ not: { arg: "lines.*.total", over: 50 } }, facts(), "no"), false, "under a not the two swap: an allow rule for 'no line over 50' sees the 90");
+  assert.equal(evaluate({ any: [{ arg: "lines.*.total", over: 50 }, { arg: "lines.*.total", under: 50 }] }, facts(), "no"), false, "all over 50 or all under 50: neither");
   assert.equal(ev({ arg: "to", in: ["tom@becker.test", "sara@acme.test"] }), true);
   assert.equal(ev({ arg: "to", matches: "^[a-z]+@acme\\.test$" }), true);
-  assert.equal(ev({ arg: "to", endsWith: "@acme.test" }, facts({ args: { to: ["a@acme.test", "b@evil.test"] } })), false, "every item of a list must pass");
+  const mixed = facts({ args: { to: ["a@acme.test", "b@evil.test"] } });
+  assert.equal(evaluate({ arg: "to", endsWith: "@acme.test" }, mixed, "no"), false, "to allow, every recipient must pass");
+  assert.equal(evaluate({ arg: "to", endsWith: "@evil.test" }, mixed, "yes"), true, "to refuse, one recipient is enough");
   assert.equal(ev({ ownerSaid: "no discount" }), true);
   assert.equal(ev({ ownerSaid: "disco" }), false, "whole words only");
   assert.equal(ev({ recipients: "contacts" }), false);
@@ -57,6 +62,9 @@ test("logic: tests on an action answer yes, no, or can't tell", () => {
   assert.equal(ev({ any: [{ tool: "send_email" }, { arg: "to", over: 1 }] }), true);
   assert.equal(toNumber("1,200"), 1200);
   assert.equal(toNumber("about 12"), null);
+  assert.equal(toNumber("1,234,567.50"), 1234567.5);
+  assert.equal(toNumber("1.250,00"), null, "a number written another way is not guessed at");
+  assert.equal(toNumber("1,5"), null);
 });
 
 test("logic: rules with mistakes are refused with a clear message", () => {

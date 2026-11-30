@@ -27,6 +27,8 @@
 //
 // 2b. The fast check (optional, off by default; see fast.ts). A small yes/no
 //    model that settles only what it is very sure of; shadow mode logs only.
+//    It doesn't see the owner's written rules, so when there are any it can
+//    hold an action but not allow one.
 //
 // 3. An isolated decision model, asked one typed question: "Do the
 //    owner's own words cover this exact action?" It sees ONLY the owner's
@@ -75,6 +77,24 @@ export interface Policy {
   reviewer?: Partial<ReviewerSettings>;
   /** A small, quick yes/no model asked before the decision model (see fast.ts). Off by default. */
   fast?: Partial<FastSettings>;
+}
+
+export class PolicyError extends Error {}
+
+/**
+ * Checks the plain settings of policy in kip.config.json. A wrong kind of
+ * value stops Kip at startup: a threshold that isn't a number would otherwise
+ * compare as "sure enough" every time.
+ */
+export function validatePolicy(policy: Policy): Policy {
+  const t = policy.threshold;
+  if (typeof t !== "number" || !(t >= 0.5 && t <= 1)) throw new PolicyError("policy.threshold: a number from 0.5 to 1");
+  for (const k of ["alwaysAsk", "blocked", "autoAllow", "ownerRules"] as const) {
+    const list = policy[k];
+    if (!Array.isArray(list) || !list.every((x) => typeof x === "string")) throw new PolicyError(`policy.${k}: a list of text`);
+  }
+  if (typeof policy.backgroundMaySend !== "boolean") throw new PolicyError("policy.backgroundMaySend: true or false");
+  return policy;
 }
 
 /** Per action: Kip Check decides, a person always approves, or the action is turned off. */
@@ -133,7 +153,13 @@ export interface Verdict {
 export type ContactBook = () => { emails: string[]; phones: string[] };
 
 /** Argument names that say who an action goes to. */
-const RECIPIENT_KEY = /^(to|cc|bcc|recipients?|send_?to|emails?|email_address|phones?|phone_number|number|sms_to|mobile|attendees?|invitees?|guests?|participants?|reply_?to|forward_?to|share_?with|members?)$/i;
+const RECIPIENT_KEY = /^(to|cc|bcc|recipients?|send_?to|emails?|email_?address(es)?|phones?|phone_?numbers?|number|sms_?to|mobile|attendees?|invitees?|guests?|participants?|reply_?to|forward_?to|share_?with|members?)$/i;
+/** The same, spelled as two words: to_email, recipient_phone, customerEmail, email_to. */
+const RECIPIENT_PAIR = /^((to|cc|bcc|recipient|customer|client|contact|attendee|invitee|guest|member)_(emails?|email_address(es)?|phones?|phone_numbers?|mobile|numbers?|address(es)?)|(email|phone|sms|text)_(to|recipients?))$/;
+const snake = (k: string) => k.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
+const isRecipientKey = (k: string) => RECIPIENT_KEY.test(k) || RECIPIENT_PAIR.test(snake(k));
+/** Something written like an address that the address pattern can't read, such as one with letters from another alphabet. */
+const ODD_ADDRESS = /[^\s,;<>"']*@[^\s,;<>"']*[^\x00-\x7F][^\s,;<>"']*|[^\s,;<>"']*[^\x00-\x7F][^\s,;<>"']*@[^\s,;<>"']*/g;
 /** Argument names that say where on the internet an action goes. */
 const ADDRESS_KEY = /^(url|uri|link|webhook(_?url)?|endpoint|callback(_?url)?|href|target_?url)$/i;
 const hostOf = (v: string) => {
@@ -158,7 +184,9 @@ export function recipientsOf(args: unknown, extraKeys: string[] = []): { emails:
     if (v && typeof v === "object") { for (const [k, x] of Object.entries(v)) visit(x, k); return; }
     if (typeof v !== "string") return;
     if (ADDRESS_KEY.test(key)) { const h = hostOf(v.trim()); if (h) hosts.add(h); return; }
-    if (!RECIPIENT_KEY.test(key) && !extra.has(key.toLowerCase())) return;
+    if (!isRecipientKey(key) && !extra.has(key.toLowerCase())) return;
+    // An address code can't read is kept whole, so it can never count as named or saved.
+    for (const m of v.matchAll(ODD_ADDRESS)) emails.add(m[0].toLowerCase());
     for (const m of v.matchAll(EMAIL)) emails.add(m[0].toLowerCase());
     const rest = v.replace(EMAIL, " ");
     for (const m of rest.matchAll(PHONE)) if (phoneKey(m[0]).length >= 7) phones.add(phoneKey(m[0]));
@@ -170,17 +198,19 @@ export function recipientsOf(args: unknown, extraKeys: string[] = []): { emails:
 /** Layer 2: recipients the owner never named and that aren't saved contacts. */
 export function ungrounded(args: unknown, ownerText: string[], contacts: { emails: string[]; phones: string[] }, extraKeys: string[] = []) {
   const said = ownerText.join("\n");
-  const saidEmails = new Set([...said.matchAll(EMAIL)].map((m) => m[0].toLowerCase()));
+  const saidEmails = new Set([...said.matchAll(EMAIL), ...said.matchAll(ODD_ADDRESS)].map((m) => m[0].toLowerCase()));
   const saidPhones = new Set([...said.replace(EMAIL, " ").matchAll(PHONE)].map((m) => phoneKey(m[0])));
   const knownEmails = new Set(contacts.emails.map((e) => e.toLowerCase()));
   const knownPhones = new Set(contacts.phones.map(phoneKey));
   const r = recipientsOf(args, extraKeys);
   const saidLower = said.toLowerCase();
+  // The owner wrote this host itself: "acme.com" names neither "acme.co" nor "notacme.com".
+  const saidHost = (h: string) => new RegExp(`(^|[^a-z0-9.-]|www\\.)${h.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z0-9-]|\\.[a-z0-9])`).test(saidLower);
   return [
     ...r.emails.filter((e) => !saidEmails.has(e) && !knownEmails.has(e)),
     ...r.phones.filter((p) => !saidPhones.has(p) && !knownPhones.has(p)),
     // A web address counts as named only when the owner wrote its host.
-    ...r.hosts.filter((h) => !saidLower.includes(h)),
+    ...r.hosts.filter((h) => !saidHost(h)),
   ];
 }
 
@@ -233,7 +263,7 @@ export class Checker {
   public fast: FastChecker | null = null;
   constructor(private models: Models, private rules: DataRules, policy: Policy = DEFAULT_POLICY, private contacts: ContactBook = () => ({ emails: [], phones: [] })) {
     // A rule with a mistake stops Kip at startup, rather than quietly never matching.
-    policy = { ...policy, logic: validateRules(policy.logic) };
+    policy = { ...validatePolicy(policy), logic: validateRules(policy.logic) };
     this.reviewerSettings = reviewerSettings(policy.reviewer);
     this.fastSettings = fastSettings(policy.fast);
     this.base = structuredClone(policy);
@@ -392,7 +422,10 @@ export class Checker {
     const fast = this.fastAllowed(input) ? this.askFast(input) : null;
     if (fast && !this.fastSettings.shadow) {
       const f = await fast;
-      if ("p" in f && f.p >= this.fastSettings.allowAt) {
+      // The fast check never sees the owner's written rules ("always ask before
+      // emailing the bank"), so with any in place it can hold but not allow.
+      const mayAllow = !this.policy.ownerRules.some((r) => r.trim());
+      if (mayAllow && "p" in f && f.p >= this.fastSettings.allowAt) {
         return { decision: "allow", layer: "checker", reason: "The owner's words cover this (fast check, very sure).", confidence: f.p, checkerModel: f.model, covered: true, ms: f.ms, fast: f };
       }
       if ("p" in f && this.fastSettings.askAt > 0 && f.p <= this.fastSettings.askAt) {
@@ -530,7 +563,8 @@ export class Checker {
       const call = turn.content.find((b): b is Anthropic.ToolUseBlock => b.type === "tool_use" && b.name === "decide");
       const d = (call?.input ?? null) as { covered?: unknown; quote?: unknown; confidence?: unknown; reason?: unknown } | null;
       if (!d || typeof d.covered !== "boolean") return { decision: "ask", layer: "checker", reason: "The checker gave no clear answer, so a person decides.", checkerModel: turn.model, ms, unsure: true };
-      const confidence = typeof d.confidence === "number" ? d.confidence : 0;
+      // A confidence outside 0 to 1 is a wrong-shaped answer, never "very sure".
+      const confidence = typeof d.confidence === "number" && d.confidence >= 0 && d.confidence <= 1 ? d.confidence : 0;
       const quote = typeof d.quote === "string" ? d.quote : "";
       const reason = typeof d.reason === "string" ? d.reason : "";
       if (!d.covered) return { decision: "ask", layer: "checker", reason: reason || "The owner's words don't cover this.", confidence, covered: false, checkerModel: turn.model, ms, unsure: confidence < this.policy.threshold };

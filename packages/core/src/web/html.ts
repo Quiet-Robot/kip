@@ -3,6 +3,8 @@
 // Tiny HTML helpers. Server-rendered pages, no build step, no outside requests
 // (no web fonts or CDNs), so Kip works the same on an office box with no internet.
 
+import { createHash } from "node:crypto";
+
 export const esc = (v: unknown) =>
   String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
@@ -128,17 +130,26 @@ ${MARKDOWN_CSS}`;
 
 const LOGO = raw(`<svg viewBox="0 0 32 32" aria-hidden="true"><line x1="16" y1="3" x2="16" y2="8" stroke="currentColor" stroke-width="2"/><circle cx="16" cy="3" r="2.4" fill="#FF5B2E"/><rect x="4" y="8" width="24" height="20" rx="7" fill="currentColor"/><path d="M10 18q2.5 2.5 5 0M17 18q2.5 2.5 5 0" stroke="var(--paper)" stroke-width="2" fill="none" stroke-linecap="round"/></svg>`);
 
-export function page(opts: { title: string; active?: string; user?: string; waiting?: number; refresh?: number; business: string }, body: Html) {
+/**
+ * The one script Kip's pages run: on a run that is still going, it listens for
+ * live updates and shows the answer as it is written. Pages allow only this
+ * exact script, by its hash, so nothing else can run (see LIVE_SCRIPT_HASH).
+ * Without it the page still works: it reloads itself every few seconds.
+ */
+export const LIVE_SCRIPT = `(()=>{const b=document.getElementById("live-answer");if(!b||!window.EventSource)return;const t=b.querySelector("[data-text]");const s=new EventSource(location.pathname.replace(/\\/$/,"")+"/events");s.addEventListener("text",e=>{b.hidden=false;t.textContent=JSON.parse(e.data).text});s.addEventListener("change",()=>{s.close();location.reload()})})();`;
+export const LIVE_SCRIPT_HASH = `sha256-${createHash("sha256").update(LIVE_SCRIPT).digest("base64")}`;
+
+export function page(opts: { title: string; active?: string; user?: string; waiting?: number; refresh?: number; live?: boolean; business: string }, body: Html) {
   const nav = [
     ["/", "Home"], ["/approvals", "Needs your OK"], ["/runs", "Work"], ["/outbox", "Outbox"],
     ["/contacts", "Contacts"], ["/notes", "Notes"], ["/rules", "Rules"], ["/settings/ai", "AI model"], ["/activity", "Activity"],
   ];
   return html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${opts.title} · Kip</title>${opts.refresh ? raw(`<meta http-equiv="refresh" content="${opts.refresh}">`) : ""}<style>${raw(CSS)}</style></head>
+<title>${opts.title} · Kip</title>${opts.refresh ? raw(opts.live ? `<noscript><meta http-equiv="refresh" content="${opts.refresh}"></noscript>` : `<meta http-equiv="refresh" content="${opts.refresh}">`) : ""}<style>${raw(CSS)}</style></head>
 <body><a class="skip" href="#main">Skip to content</a><header class="top"><a class="brand" href="/">${LOGO} kip</a><span class="muted small">for ${opts.business}</span>
 ${opts.user ? html`<nav>${nav.map(([href, label]) => html`<a href="${href}" class="${opts.active === href ? "on" : ""}">${label}${href === "/approvals" && opts.waiting ? html`<span class="count">${opts.waiting}</span>` : ""}</a>`)}</nav>
 <span style="margin-left:auto" class="small muted">${opts.user} · <form method="post" action="/logout" style="display:inline"><button class="linkish">Sign out</button></form></span>` : ""}</header>
-<main id="main" tabindex="-1">${raw(accessible(body.s))}</main></body></html>`.s;
+<main id="main" tabindex="-1">${raw(accessible(body.s))}</main>${opts.live ? raw(`<script>${LIVE_SCRIPT}</script>`) : ""}</body></html>`.s;
 }
 
 /**

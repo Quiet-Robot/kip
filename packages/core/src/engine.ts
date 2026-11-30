@@ -7,6 +7,7 @@
 // run what's allowed, refuse what's blocked, and pause on what needs a person.
 // When every action of the turn has an answer, send the results back and go on.
 import { createHash } from "node:crypto";
+import { EventEmitter } from "node:events";
 import type Anthropic from "@anthropic-ai/sdk";
 import { all, newId, now, one, run, type Db } from "./db.ts";
 import type { Audit } from "./audit.ts";
@@ -69,6 +70,12 @@ export interface EngineOptions {
   onEvent?: (e: { type: "approval" | "done" | "failed"; runId: string; approvalId?: string }) => void;
 }
 
+/** What a page watching a run hears: the answer so far while it is written, and "change" when there is more to show. */
+export type LiveEvent = { type: "text"; runId: string; text: string } | { type: "change"; runId: string; status: "step" | "approval" | "done" | "failed" };
+
+/** A question short enough to answer without long thinking. */
+const QUICK_CHARS = 280;
+
 const hashArgs = (a: unknown) => createHash("sha256").update(JSON.stringify(a)).digest("hex");
 
 /**
@@ -80,7 +87,15 @@ export const defang = (text: string) => text.replace(/<\s*(\/?)\s*untrusted_data
 
 export class Engine {
   private active = new Set<string>();
+  /** Runs being watched live: "run:<id>" carries LiveEvents for that run. */
+  readonly live = new EventEmitter().setMaxListeners(0);
+
   constructor(private o: EngineOptions) {}
+
+  private notify(e: { type: "approval" | "done" | "failed"; runId: string; approvalId?: string }) {
+    this.o.onEvent?.(e);
+    this.live.emit(`run:${e.runId}`, { type: "change", runId: e.runId, status: e.type } satisfies LiveEvent);
+  }
 
   get jobs() { return this.o.jobs; }
   get tools() { return this.o.tools; }
@@ -171,7 +186,7 @@ export class Engine {
     } catch (err) {
       this.setRun(id, { status: "failed", error: (err as Error).message });
       this.o.audit.log("run.failed", { error: (err as Error).message.slice(0, 500) }, { runId: id });
-      this.o.onEvent?.({ type: "failed", runId: id });
+      this.notify({ type: "failed", runId: id });
     } finally {
       this.active.delete(id);
     }
@@ -209,16 +224,27 @@ export class Engine {
     const job = this.job(r.job)!;
     if (r.steps >= (this.o.maxSteps ?? 30)) {
       this.setRun(r.id, { status: "failed", error: "Kip took too many steps on this and stopped to be safe." });
-      this.o.onEvent?.({ type: "failed", runId: r.id });
+      this.notify({ type: "failed", runId: r.id });
       return false;
     }
     const messages = JSON.parse(r.messages) as Anthropic.MessageParam[];
     const tools = this.toolsFor(job);
+    // A short question to Ask Kip doesn't need long thinking, so it gets a lower effort and comes back sooner.
+    const asked = JSON.parse(r.owner_text) as string[];
+    const quick = job.id === "ask" && !job.effort && asked.length === 1 && asked[0].length <= QUICK_CHARS;
+    // The answer so far goes to anyone watching, with private values put back.
+    // Placeholders can be cut in half between pieces, so the whole text is restored each time.
+    let written = "";
+    const redactionsNow = JSON.parse(r.redactions) as Record<string, string>;
     const turn = await this.o.models.turn(r.route, {
       system: this.systemPrompt(job, r),
       messages,
       tools: tools.map((t) => t.spec),
-      effort: job.effort,
+      effort: job.effort ?? (quick ? (this.o.models.config.cloud?.quickEffort ?? "low") : undefined),
+      onText: (delta) => {
+        written += delta;
+        if (this.live.listenerCount(`run:${r.id}`)) this.live.emit(`run:${r.id}`, { type: "text", runId: r.id, text: DataRules.restore(written, redactionsNow) as string } satisfies LiveEvent);
+      },
       // Each step resends the whole run so far; caching it makes later steps read it at a tenth of the price.
       cache: "conversation",
     });
@@ -229,12 +255,12 @@ export class Engine {
       input_tokens: r.input_tokens + turn.inputTokens + (turn.cacheReadTokens ?? 0) + (turn.cacheWriteTokens ?? 0),
       output_tokens: r.output_tokens + turn.outputTokens,
     });
-    this.o.audit.log("model.turn", { model: turn.model, route: r.route, stop: turn.stopReason, in: turn.inputTokens, out: turn.outputTokens, cacheRead: turn.cacheReadTokens ?? 0, cacheWrite: turn.cacheWriteTokens ?? 0 }, { runId: r.id });
+    this.o.audit.log("model.turn", { model: turn.model, route: r.route, ms: turn.ms, stop: turn.stopReason, in: turn.inputTokens, out: turn.outputTokens, cacheRead: turn.cacheReadTokens ?? 0, cacheWrite: turn.cacheWriteTokens ?? 0 }, { runId: r.id });
 
     if (turn.stopReason === "pause_turn") return true;
     if (turn.stopReason === "refusal") {
       this.setRun(r.id, { status: "failed", error: "The AI model declined this request." });
-      this.o.onEvent?.({ type: "failed", runId: r.id });
+      this.notify({ type: "failed", runId: r.id });
       return false;
     }
     const calls = turn.content.filter((b): b is Anthropic.ToolUseBlock => b.type === "tool_use");
@@ -243,7 +269,7 @@ export class Engine {
       const result = DataRules.restore(text, JSON.parse(r.redactions)) as string;
       this.setRun(r.id, { status: "done", result: result || "(Kip finished without a summary.)" });
       this.o.audit.log("run.done", { steps: r.steps + 1 }, { runId: r.id });
-      this.o.onEvent?.({ type: "done", runId: r.id });
+      this.notify({ type: "done", runId: r.id });
       return false;
     }
 
@@ -284,7 +310,7 @@ export class Engine {
           approvalId, r.id, call.id, call.name, JSON.stringify(realArgs), hashArgs(realArgs), tool.describe(realArgs), verdict.reason, "pending", now());
         this.o.audit.log("approval.requested", { approval: approvalId, tool: call.name, summary: tool.describe(realArgs), reason: verdict.reason }, { runId: r.id });
         pending.push({ id: call.id, name: call.name, args, verdict, state: "waiting", approvalId });
-        this.o.onEvent?.({ type: "approval", runId: r.id, approvalId });
+        this.notify({ type: "approval", runId: r.id, approvalId });
       }
     }
     return this.settle(r.id, pending);
@@ -307,6 +333,7 @@ export class Engine {
     }));
     messages.push({ role: "user", content: results });
     this.setRun(id, { status: "running", pending: null, messages: JSON.stringify(messages), redactions: JSON.stringify(redactions) });
+    this.live.emit(`run:${id}`, { type: "change", runId: id, status: "step" } satisfies LiveEvent);
     return true;
   }
 

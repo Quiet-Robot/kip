@@ -317,4 +317,4 @@ packages and their licenses are listed in
 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 
 Kip and Quiet Robot are trademarks of Quiet Robot LLC. Need help setting Kip up
-for your business, or a custom integration? Write to devinbandara0@gmail.com.
+for your business, or a custom integration? Write to hello@quietrobot.ai.

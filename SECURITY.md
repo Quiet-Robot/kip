@@ -6,7 +6,7 @@ OK, so we take security reports seriously.
 ## Reporting a problem
 
 **Please don't open a public issue, discussion or pull request.** Instead,
-email **devinbandara0@gmail.com** with "Security" in the subject, or use GitHub's
+email **hello@quietrobot.ai** with "Security" in the subject, or use GitHub's
 private vulnerability reporting on this repository (the **Security** tab, then
 **Report a vulnerability**) if it is turned on.
 

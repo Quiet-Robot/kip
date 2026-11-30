@@ -53,6 +53,16 @@ dl.facts dt{color:var(--muted)}dl.facts dd{margin:0;overflow-wrap:anywhere}
 .ask-actions .btn{padding:10px 18px}
 .ask-actions input{flex:1;min-width:180px}
 .ask-for{margin-top:12px}
+.exchange{display:grid;gap:14px 16px;margin:12px 0}
+@media (min-width:820px){.exchange{grid-template-columns:1fr 1fr}}
+.exchange .email{margin:6px 0 0}
+.exchange .theirs .email{background:var(--stone)}
+.label{font-size:13px;font-weight:600;color:var(--ink)}.label .muted{font-weight:400}
+.sources{margin:12px 0;padding:12px 16px;border:1px solid var(--line);border-radius:12px;background:var(--paper)}
+.sources ul{list-style:none;margin:8px 0 0;padding:0}.sources li{padding:6px 0;border-top:1px solid var(--line);font-size:14px;display:grid;grid-template-columns:80px 1fr;gap:10px;overflow-wrap:anywhere}
+.sources li:first-child{border-top:0}.sources .amt{font-variant-numeric:tabular-nums}
+.sources li.unsure{color:var(--bad)}.pill.check{color:var(--bad);margin-left:4px}
+.sources mark{background:color-mix(in srgb,var(--signal) 22%,transparent);color:inherit;border-radius:3px;padding:0 2px}
 `;
 
 const CSS = `

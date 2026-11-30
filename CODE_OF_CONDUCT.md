@@ -25,6 +25,6 @@ represent the project.
 
 ## Reporting
 
-Email **devinbandara0@gmail.com**. Reports are kept confidential. Maintainers may
+Email **hello@quietrobot.ai**. Reports are kept confidential. Maintainers may
 remove comments, lock threads, or block anyone who breaks these rules, and
 will tell the person why.

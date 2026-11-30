@@ -352,8 +352,16 @@ export function createServer(kip: Kip, opts: ServerOptions) {
   // ----- outbox, contacts, notes -----
   app.get("/outbox", (c) => {
     const rows = all<OutboxRow>(kip.db, "select * from outbox order by created_at desc limit 100");
-    return render(c, "Outbox", "/outbox", html`<h1>Outbox</h1><p class="lead">Drafts Kip wrote, and messages you approved.</p>
-      ${rows.length ? rows.map((o) => draftCard(o, "/outbox")) : html`<p class="empty">Empty.</p>`}`);
+    // Grouped by what each email is waiting for, so the page explains itself.
+    const group = (title: string, note: string, list: OutboxRow[]) => list.length ? html`<h2>${title}</h2><p class="small muted">${note}</p>${list.map((o) => draftCard(o, "/outbox"))}` : "";
+    const of = (st: string[]) => rows.filter((o) => st.includes(o.status));
+    return render(c, "Outbox", "/outbox", html`<h1>Outbox</h1><p class="lead">Every email Kip writes lands here first. Nothing goes out until you approve it.</p>
+      ${rows.length ? html`
+        ${group("Waiting for your OK", "Kip wrote these. Read them, change anything, then approve.", of(["draft"]))}
+        ${group("Approved, send it yourself", "No email account is connected to Kip, so it can't send these. Copy each one into your own email, then press “I sent it”.", of(["approved"]))}
+        ${group("Didn't send", "Something went wrong sending these.", of(["failed"]))}
+        ${group("Sent", "These went out.", of(["sent"]))}`
+      : html`<p class="empty">Nothing here yet. When you ask Kip to write an email, it shows up here for you to check.</p>`}`);
   });
   // Only back to a page of this app: the work page a draft came from, or the Outbox.
   const backTo = (v: unknown) => (typeof v === "string" && /^\/(runs\/[\w-]+|outbox|approvals|)$/.test(v) ? v : "/outbox");

@@ -31,6 +31,8 @@ export class FakeModel {
   url = "";
   /** Milliseconds to wait before answering a request (to test calls that overlap). */
   delay: (req: FakeRequest) => number = () => 0;
+  /** A stop reason to answer with instead of the usual one (say "max_tokens", for a reply cut off by the length limit). */
+  stopFor: (req: FakeRequest) => string | undefined = () => undefined;
   constructor(public script: Script, public modelName = "fake-model") {
     this.server = createServer((req, res) => {
       let body = "";
@@ -53,7 +55,7 @@ export class FakeModel {
         try { content = this.script(fr); } catch (e) { res.writeHead(500); res.end(JSON.stringify({ type: "error", error: { type: "api_error", message: String(e) } })); return; }
         const reply = () => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({
           id: `msg_${++n}`, type: "message", role: "assistant", model: this.modelName, content,
-          stop_reason: content.some((c) => c.type === "tool_use") ? "tool_use" : "end_turn", stop_sequence: null,
+          stop_reason: this.stopFor(fr) ?? (content.some((c) => c.type === "tool_use") ? "tool_use" : "end_turn"), stop_sequence: null,
           usage: { input_tokens: 100, output_tokens: 20 },
         })); };
         const wait = this.delay(fr);

@@ -1,0 +1,16 @@
+[
+  {
+    "name": "heater",
+    "request": "Read Paula Henderson's email. Price both options she asked about from our price sheet, including hauling the old one away, and draft her a reply with both totals.",
+    "status": "failed",
+    "error": "Claude didn't accept the API key. Check ANTHROPIC_API_KEY in your .env file, then restart Kip.",
+    "result": null,
+    "steps": 0,
+    "secs": 0,
+    "checks": [],
+    "drafts": [],
+    "approvals": [],
+    "turns": [],
+    "usd": 0
+  }
+]

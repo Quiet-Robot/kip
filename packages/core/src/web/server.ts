@@ -22,7 +22,7 @@ import { clip as clipText, type Risk } from "../tools/types.ts";
 
 const AUTO_KINDS: Risk[] = ["read", "draft", "compute"];
 const PLAIN_ACTIONS: Record<string, string> = {
-  search_documents: "Search your documents", read_document: "Read one of your documents", find_contacts: "Look up contacts",
+  search_documents: "Search your documents", list_documents: "List your documents", read_document: "Read one of your documents", find_contacts: "Look up contacts",
   save_contact: "Add or update a contact", draft_email: "Write an email draft", send_email: "Send an email",
   run_code: "Run a program in a sandbox", calculate: "Do the math", remember: "Remember something you said",
 };
@@ -642,7 +642,8 @@ export function createServer(kip: Kip, opts: ServerOptions) {
       case "tool.error": return html`<div class="step"><span class="dot block"></span><div>${t} <span class="mono">${d.tool}</span> failed: ${d.error}</div></div>`;
       case "approval.approved": case "approval.denied": return html`<div class="step"><span class="dot ${e.action.endsWith("approved") ? "allow" : "block"}"></span><div>${t} ${e.actor.replace("person:", "")} ${e.action.endsWith("approved") ? "approved" : "declined"} <span class="mono">${d.tool}</span>${d.note ? ` · “${d.note}”` : ""}</div></div>`;
       case "approval.requested": return html`<div class="step"><span class="dot ask"></span><div>${t} Asked for your OK: ${d.summary}</div></div>`;
-      case "run.done": return html`<div class="step"><span class="dot allow"></span><div>${t} Finished</div></div>`;
+      case "run.done": return html`<div class="step"><span class="dot allow"></span><div>${t} Finished${d.summary ? html` <span class="muted small">(the AI gave no summary, so Kip wrote one from this log)</span>` : ""}</div></div>`;
+      case "run.nudged": return html`<div class="step"><span class="dot"></span><div class="small muted">${t} ${d.why === "cut off" ? `The AI's reply ran too long and was cut off${d.tool ? `, so ${d.tool} didn't run` : ""}. Kip asked it to carry on in smaller steps.` : d.why === "stopped mid-way" ? "The AI said what it would do but stopped. Kip asked it to carry on." : "The AI stopped without a reply. Kip asked it to finish."}</div></div>`;
       case "run.refused": return html`<div class="step"><span class="dot block"></span><div>${t} Didn't start: ${d.reason}</div></div>`;
       case "run.failed": return html`<div class="step"><span class="dot block"></span><div>${t} Stopped: ${d.error}</div></div>`;
       case "model.turn": return html`<div class="step"><span class="dot"></span><div class="small muted">${t} Thought it over (${d.model}, ${d.in}+${d.out} tokens)</div></div>`;

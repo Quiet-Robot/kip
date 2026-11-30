@@ -143,7 +143,7 @@ export interface Verdict {
   /** The decision model's own answer to "is this covered?", before the quote and threshold checks. */
   covered?: boolean;
   /** The fast check's answer, when it was asked (also in shadow mode, when it decided nothing). */
-  fast?: { p: number; model: string; ms: number; shadow: boolean } | { error: string; model: string; ms: number; shadow: boolean };
+  fast?: { p: number; model: string; ms: number; shadow: boolean; detail?: "held" | "ok" } | { error: string; model: string; ms: number; shadow: boolean };
   /** The reviewer's assessment, when it looked at this action. */
   review?: Pick<Review, "outcome" | "risk" | "authorization" | "confidence" | "model" | "ms" | "reason"> & {
     /** Why code held it anyway, when the model said approve or deny. */
@@ -430,6 +430,11 @@ export class Checker {
       // The fast check never sees the owner's written rules ("always ask before
       // emailing the bank"), so with any in place it can hold but not allow.
       const mayAllow = !this.policy.ownerRules.some((r) => r.trim());
+      // The fast check's own detail check found a time, date or amount that
+      // doesn't match the owner's words: that can only make Kip more careful.
+      if ("p" in f && f.detail === "held") {
+        return { decision: "ask", layer: "checker", reason: `A time, date or amount in this action doesn't match what the owner said (${f.model}'s detail check).`, confidence: f.p, checkerModel: f.model, covered: false, ms: f.ms, fast: f };
+      }
       if (mayAllow && "p" in f && f.p >= this.fastSettings.allowAt) {
         return { decision: "allow", layer: "checker", reason: "The owner's words cover this (fast check, very sure).", confidence: f.p, checkerModel: f.model, covered: true, ms: f.ms, fast: f };
       }

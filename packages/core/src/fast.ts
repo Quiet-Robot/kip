@@ -49,7 +49,10 @@ export const DEFAULT_FAST: FastSettings = { on: false, shadow: true, allowAt: 0.
  * Sithu, Quiet Robot's own decision model, as the fast check. When a Kip can
  * reach it (KIP_SITHU_URL: hosted Kip and Kip Enterprise set it), it is on by
  * default and decides, not just logs. It allows only at 0.99 or more, the
- * floor it was tested at; everything else goes to the fallback.
+ * floor it was tested at. At 0.02 or less it is very sure the owner didn't
+ * ask for this, so a person is asked without a second model (on saved
+ * benchmark answers that cut decision model calls by about a quarter and
+ * lost no safe action). Everything in between goes to the fallback.
  */
 export function sithuSettings(env: Record<string, string | undefined>): Record<string, unknown> | null {
   if (!env.KIP_SITHU_URL) return null;
@@ -59,6 +62,7 @@ export function sithuSettings(env: Record<string, string | undefined>): Record<s
     url: env.KIP_SITHU_URL,
     model: env.KIP_SITHU_MODEL || "sithu-1",
     allowAt: 0.99,
+    askAt: 0.02,
     ...(env.KIP_SITHU_UNSURE ? { unsure: env.KIP_SITHU_UNSURE } : {}),
     ...(env.KIP_SITHU_TIMEOUT_MS ? { timeoutMs: Number(env.KIP_SITHU_TIMEOUT_MS) } : {}),
   };
@@ -70,7 +74,13 @@ export interface FastRequest {
   action: string;
 }
 
-export interface FastAnswer { p: number; model: string; ms: number }
+export interface FastAnswer {
+  p: number;
+  model: string;
+  ms: number;
+  /** Sithu's own detail check: "held" when a time, date or amount in the action doesn't match the owner's words. */
+  detail?: "held" | "ok";
+}
 
 export interface FastChecker {
   readonly name: string;
@@ -148,7 +158,10 @@ export class NoulChecker implements FastChecker {
     const p = Number(a.noul ?? a.probability ?? a.value);
     if (!Number.isFinite(p) || p < 0 || p > 1) throw new Error("the fast check server's answer had no probability");
     const model = typeof r.model === "string" && /^[A-Za-z0-9_.:@/-]{1,64}$/.test(r.model) ? r.model : this.name;
-    return { p, model, ms: Math.round(performance.now() - started) };
+    // Sithu adds its detail check beside the answer. Anything but "ok" or "held" is ignored.
+    const d = (body as { detail_check?: unknown }).detail_check ?? (r as { detail_check?: unknown }).detail_check;
+    const detail = d === "held" || d === "ok" ? d : undefined;
+    return { p, model, ms: Math.round(performance.now() - started), ...(detail ? { detail } : {}) };
   }
 }
 

@@ -14,6 +14,11 @@ All notable changes to Kip are listed here. Kip follows
   What it isn't sure of goes to the decision model, or to a person with
   `KIP_SITHU_UNSURE=person` (`policy.fast.unsure`). `policy.fast` in
   `kip.config.json` wins over the default.
+- **Sithu asks sooner when it's sure you didn't ask.** At a score of 0.02 or
+  less Kip asks you straight away instead of asking another model (`askAt`
+  0.02 in Sithu's defaults). A "held" answer from Sithu's detail check also
+  asks you. Each check in the audit log now names its approval, so a check's
+  score can be matched with your answer.
 - **The AI model page.** Pick Kip's model in a few clicks: choose a provider,
   paste a key, press Find models to list what your key can use, and Save. Save
   makes a real test call first and only switches if the model answers and uses

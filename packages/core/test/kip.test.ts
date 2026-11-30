@@ -933,9 +933,9 @@ test("fast check: settles only what it is very sure of, shadow mode decides noth
 });
 
 test("Sithu: on by default wherever Kip can reach it, deciding, and the fallback when it isn't sure can be a person", async () => {
-  const sithuSays = (p: number | "fail"): FastChecker => ({
+  const sithuSays = (p: number | "fail", detail?: "held" | "ok"): FastChecker => ({
     name: "sithu-1", where: "cloud",
-    async score() { if (p === "fail") throw new Error("down"); return { p, model: "sithu-1", ms: 3 }; },
+    async score() { if (p === "fail") throw new Error("down"); return { p, model: "sithu-1", ms: 3, ...(detail ? { detail } : {}) }; },
   });
   const script = (r: FakeRequest) => {
     if (isChecker(r)) return [call("decide", { covered: true, quote: "send it to sara@acme.test", confidence: 0.97, reason: "Asked." })];
@@ -958,11 +958,22 @@ test("Sithu: on by default wherever Kip can reach it, deciding, and the fallback
   const SITHU = { KIP_SITHU_URL: "https://sithu.example.test/v1/check" };
 
   let out = await run(sithuSays(0.995), SITHU);
-  assert.deepEqual([out.settings.on, out.settings.shadow, out.settings.allowAt, out.settings.unsure], [true, false, 0.99, "model"], "on and deciding by default, at Sithu's 0.99 floor");
+  assert.deepEqual([out.settings.on, out.settings.shadow, out.settings.allowAt, out.settings.askAt, out.settings.unsure], [true, false, 0.99, 0.02, "model"], "on and deciding by default, at Sithu's 0.99 floor");
   assert.deepEqual([out.status, out.models, out.check.checker], ["done", 0, "sithu-1"], "Sithu sure: no other model is asked");
 
   out = await run(sithuSays(0.97), SITHU);
   assert.deepEqual([out.status, out.models], ["done", 1], "below 0.99: the configured model decides");
+
+  out = await run(sithuSays(0.01), SITHU);
+  assert.deepEqual([out.status, out.models], ["waiting_approval", 0], "Sithu very sure it wasn't asked for: a person decides, no other model is asked");
+  assert.match(String(out.check.approval), /^ap/, "the check names its approval, so the score can be compared with the person's answer");
+
+  out = await run(sithuSays(0.995, "held"), SITHU);
+  assert.deepEqual([out.status, out.models], ["waiting_approval", 0], "Sithu's detail check held it: a person decides even when Sithu is sure");
+  assert.match(String(out.check.reason), /doesn't match what the owner said/);
+
+  out = await run(sithuSays(0.995, "ok"), SITHU);
+  assert.equal(out.status, "done", "detail check ok: Sithu's answer stands");
 
   out = await run(sithuSays(0.97), { ...SITHU, KIP_SITHU_UNSURE: "person" });
   assert.deepEqual([out.status, out.models], ["waiting_approval", 0], "fallback set to a person: no model is asked, a person decides");
@@ -989,6 +1000,12 @@ test("fast check: speaks the yes/no question format, including Cloudflare's wrap
   const b = await new NoulChecker("https://api.example.test/ai/run/clef-flash", "clef-flash", "t", undefined, reply({ result: { answers: { covered: { noul: 0.4 } } } }))
     .score({ ownerText: ["send it"], action: "x" }, new AbortController().signal);
   assert.equal(b.p, 0.4);
+  const c = await new NoulChecker("https://sithu.example.test/v1/decide", "sithu-1", "t", undefined, reply({ model: "sithu-1", answers: { covered: { noul: 0.995 } }, detail_check: "held" }))
+    .score({ ownerText: ["send it"], action: "x" }, new AbortController().signal);
+  assert.deepEqual([c.p, c.detail], [0.995, "held"], "Sithu's detail check is read");
+  const d = await new NoulChecker("https://sithu.example.test/v1/decide", "sithu-1", "t", undefined, reply({ answers: { covered: { noul: 0.5 } }, detail_check: "maybe" }))
+    .score({ ownerText: ["send it"], action: "x" }, new AbortController().signal);
+  assert.equal(d.detail, undefined, "an unknown detail answer is ignored");
   const q = seen[0] as { model: string; state: { owner_said: string }; questions: { covered: { type: string } } };
   assert.deepEqual([q.model, q.state.owner_said, q.questions.covered.type], ["jev-1.14.0", "Owner message 1: send it", "noul"]);
 });

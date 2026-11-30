@@ -236,8 +236,14 @@ our own data and trained for exactly this question. Its weights are private:
 it is planned for hosted Kip and Kip Enterprise, which give Kip its address.
 When Kip has that address (`KIP_SITHU_URL` in `.env`, with `KIP_SITHU_TOKEN`),
 Sithu is the fast check by default: on, deciding rather than watching, and
-letting an action through only when it is at least 99% sure. Anything less
-goes to the decision model, or to a person with `KIP_SITHU_UNSURE=person`.
+letting an action through only when it is at least 99% sure. When it is 98%
+sure or more that you didn't ask for an action (a score of 0.02 or less), you
+are asked straight away, without the decision model. When its own detail check
+finds a time, date or amount that doesn't match your words, you are asked even
+if it is sure. Anything in between goes to the decision model, or to a person
+with `KIP_SITHU_UNSURE=person`. Every check records Sithu's score and, when
+you were asked, which approval it was, so its scores can be compared with
+what you actually decided.
 `KIP_SITHU_SHADOW=1` makes it watch only. A `policy.fast` in
 `kip.config.json` always wins over these defaults.
 

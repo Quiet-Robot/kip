@@ -5,6 +5,16 @@ All notable changes to Kip are listed here. Kip follows
 
 ## Unreleased
 
+- **Answers show up as Kip writes them.** A run's page now gets live updates
+  (server-sent events) instead of reloading every 5 seconds, and Kip streams
+  Claude's answer word by word. In a test with a 2.2 second answer, the first
+  words showed after 0.8 seconds and the whole answer after 2.3, down from
+  5.2. Pages allow one script, Kip's own, by its exact hash; without it the
+  page still reloads itself as before. If something between Kip and Claude
+  can't pass streams on, Kip asks again for the answer in one piece.
+- **Short questions come back sooner.** A short question to Ask Kip uses low
+  effort (`quickEffort` under `models.cloud`, default `low`). Jobs that set
+  their own effort keep it.
 - **Use any AI model.** Besides Claude, Kip now works with Grok (xAI), OpenAI,
   Groq, OpenRouter, Google Gemini, Mistral, DeepSeek, Together AI, local
   servers (Ollama, vLLM, llama.cpp, LM Studio) and anything else that speaks

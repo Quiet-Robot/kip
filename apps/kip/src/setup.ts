@@ -23,17 +23,17 @@ async function ask(question: string, current = "", secret = false): Promise<stri
   return a || current;
 }
 
-console.log("\nLet's set up Kip. Press Enter to accept the value in [brackets].\n");
-
-const business = await ask("Your business name", cfg?.business?.name ?? process.env.KIP_BUSINESS ?? "My Business");
-
-let password = await ask("Office password for signing in to Kip (8+ characters, leave blank to make one)", env.KIP_PASSWORD ?? "", true);
-let madePassword = false;
-if (password.length < 8) {
-  if (password) console.log("  That's shorter than 8 characters, so I made one for you.");
-  password = randomBytes(9).toString("base64url");
-  madePassword = true;
+/** Kip can't work without an AI model, so its key and name can't be left for later. */
+async function required(question: string, current = "", secret = false): Promise<string> {
+  for (;;) {
+    const a = await ask(question, current, secret);
+    if (a || !rl) return a;
+    console.log("  Kip needs this to work. You can change it later on Kip's AI model page.");
+  }
 }
+
+console.log("\nLet's set up Kip. Press Enter to accept the value in [brackets].");
+console.log("First, the AI: Kip can't do any work without one.\n");
 
 // ---- which AI model ----
 // Claude is the default. Any provider in docs/MODELS.md works; this asks for the common ones.
@@ -56,14 +56,24 @@ const preset = id && id in PRESETS ? PRESETS[id] : undefined;
 let apiKey = "", keyEnv = "ANTHROPIC_API_KEY", modelName = "";
 if (providerId(provider) === "anthropic") {
   console.log("\nGet a Claude API key at https://console.anthropic.com (Settings > API keys).");
-  apiKey = await ask("Claude API key (starts with sk-ant-, leave blank to add later)", env.ANTHROPIC_API_KEY ?? process.env.ANTHROPIC_API_KEY ?? "", true);
+  apiKey = await required("Claude API key (starts with sk-ant-)", env.ANTHROPIC_API_KEY ?? process.env.ANTHROPIC_API_KEY ?? "", true);
 } else if (preset?.keyEnv) {
   keyEnv = preset.keyEnv;
-  apiKey = await ask(`\n${preset.label} API key (leave blank to add later as ${keyEnv} in .env)`, env[keyEnv] ?? process.env[keyEnv] ?? "", true);
-  modelName = await ask(`Model name, as ${preset.label} lists it`, cfg?.models?.cloud?.model ?? "");
+  apiKey = await required(`\n${preset.label} API key`, env[keyEnv] ?? process.env[keyEnv] ?? "", true);
+  modelName = await required(`Model name, as ${preset.label} lists it`, cfg?.models?.cloud?.model ?? "");
 } else if (preset) {
   keyEnv = "";
-  modelName = await ask(`\nModel name, as ${preset.label} lists it (for example the name you pulled)`, cfg?.models?.local?.model ?? "");
+  modelName = await required(`\nModel name, as ${preset.label} lists it (for example the name you pulled)`, cfg?.models?.local?.model ?? "");
+}
+
+const business = await ask("Your business name", cfg?.business?.name ?? process.env.KIP_BUSINESS ?? "My Business");
+
+let password = await ask("Office password for signing in to Kip (8+ characters, leave blank to make one)", env.KIP_PASSWORD ?? "", true);
+let madePassword = false;
+if (password.length < 8) {
+  if (password) console.log("  That's shorter than 8 characters, so I made one for you.");
+  password = randomBytes(9).toString("base64url");
+  madePassword = true;
 }
 
 const documents = await ask("\nFolder with your documents (price sheets, policies, FAQs)", cfg?.documents ?? "./documents");
@@ -140,7 +150,7 @@ sheets, policies, contracts and FAQs (PDF, Word, text, Markdown, CSV or HTML).
 
 console.log(`
 Done. Kip is set up for ${business}.
-${madePassword ? `\n  Your office password is:  ${password}\n  (It's saved in .env. Share it only with people who should use Kip.)\n` : ""}${apiKey || !keyEnv ? "" : `\n  No API key yet: add ${keyEnv} to .env when you have one.\n`}${modelName || providerId(provider) === "anthropic" ? "" : "\n  No model name yet: set it under \"models\" in kip.config.json (see docs/MODELS.md).\n"}
+${madePassword ? `\n  Your office password is:  ${password}\n  (It's saved in .env. Share it only with people who should use Kip.)\n` : ""}${apiKey || !keyEnv ? "" : `\n  ! No API key yet, so Kip can't work: add ${keyEnv} to .env, or pick a model on Kip's AI model page when it opens.\n`}${modelName || providerId(provider) === "anthropic" ? "" : "\n  ! No model name yet, so Kip can't work: pick one on Kip's AI model page when it opens.\n"}
 ${plugins ? "Spreadsheets, documents and invoices are on. Put your Excel and CSV files in ./spreadsheets.\nTo connect email or a calendar, see docs/PLUGINS.md.\n" : ""}
 Start Kip with:   ${cmd("start")}
 `);

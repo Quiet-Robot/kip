@@ -117,6 +117,30 @@ export const searchDocuments = defineTool({
   },
 });
 
+export const listDocuments = defineTool({
+  risk: "read",
+  spec: {
+    name: "list_documents",
+    description: "List the business's documents by path, so you can go through all of them (every email in inbox/, say) instead of guessing search words. Give a folder to list only that folder.",
+    input_schema: { type: "object", properties: { folder: { type: "string", description: "Only documents in this folder, like \"inbox\". Leave out for all." } } },
+  },
+  describe: (a) => (str(a.folder) ? `List the documents in ${clip(str(a.folder), 60)}` : "List the documents"),
+  async run(a, { db }) {
+    const folder = str(a.folder).trim().replace(/^\.?\/+|\/+$/g, "");
+    const rows = all<{ path: string; head: string }>(db, "select path, substr(body, 1, 600) as head from docs order by path")
+      .filter((r) => !folder || r.path === folder || r.path.startsWith(`${folder}/`));
+    if (!rows.length) return folder ? `No documents in ${folder}/.` : "There are no documents yet.";
+    const shown = rows.slice(0, 200);
+    // An email shows who it's from and its subject, so the list alone says what each one is.
+    const hint = (head: string) => {
+      const from = /^From:\s*(.+)$/im.exec(head)?.[1]?.trim();
+      const subject = /^Subject:\s*(.+)$/im.exec(head)?.[1]?.trim();
+      return from || subject ? ` (${[from && `from ${clip(from, 60)}`, subject && `"${clip(subject, 80)}"`].filter(Boolean).join(", ")})` : "";
+    };
+    return `${rows.length} document${rows.length === 1 ? "" : "s"}${folder ? ` in ${folder}/` : ""}:\n${shown.map((r) => `- ${r.path}${hint(r.head)}`).join("\n")}${rows.length > shown.length ? `\n…and ${rows.length - shown.length} more. Give a folder to see them.` : ""}\nRead each one with read_document.`;
+  },
+});
+
 export const readDocument = defineTool({
   risk: "read",
   spec: {
@@ -350,5 +374,5 @@ export const rememberFact = defineTool({
 });
 
 export function builtinTools(opts: { mailer?: Mailer; canRunCode?: boolean } = {}): Tool[] {
-  return [searchDocuments, readDocument, findContacts, saveContact, draftEmail, sendEmailTool(opts.mailer), calculateTool, ...(opts.canRunCode === false ? [] : [runCode]), rememberFact];
+  return [searchDocuments, listDocuments, readDocument, findContacts, saveContact, draftEmail, sendEmailTool(opts.mailer), calculateTool, ...(opts.canRunCode === false ? [] : [runCode]), rememberFact];
 }

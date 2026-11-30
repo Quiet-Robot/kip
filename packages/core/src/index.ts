@@ -23,6 +23,7 @@ export { Decider, DecideError, validateQuestion, DECIDE_LIMITS, type Question, t
 export { calibrate, pCovered, type Calibration, type CalibrationPoint } from "./calibration.ts";
 export { DecisionShare, Scrubber, shareFromEnv, type DecisionRecord, type ShareConfig, type ShareOutcome } from "./sharing.ts";
 export { all, one, run, now, newId, openDb, type Db } from "./db.ts";
-export { NoulChecker, fastFrom, fastSettings, actionText as fastActionText, FastError, DEFAULT_FAST, FAST_QUESTION, type FastChecker, type FastSettings, type FastAnswer, type FastRequest } from "./fast.ts";
+export { NoulChecker, fastFrom, fastSettings, fastPolicyFromEnv, actionText as fastActionText, FastError, DEFAULT_FAST, FAST_QUESTION, type FastChecker, type FastSettings, type FastAnswer, type FastRequest } from "./fast.ts";
 export { recordMismatch, readMismatch, ownerFiles, nearMissNames, lookalikeFiles, wipedFields, editDistance } from "./records.ts";
 export { detailMismatch, ownerTimes, ownerDates, ownerAmounts } from "./details.ts";
+export { routerSettings, RouterError, MonthlyCount, DEFAULT_ROUTER, DEFAULT_ESCALATE_MODEL, type RouterSettings } from "./router.ts";

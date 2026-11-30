@@ -67,9 +67,13 @@ export function modelRoutes(app: Hono, kip: Kip, render: Render, who: (c: Contex
   const page = (c: Context, st: State, status: 200 | 409 = 200) => {
     const running = (["cloud", "local"] as const).filter((r) => kip.models.has(r)).map((r) =>
       html`<li>${r === "local" ? "On this computer" : "Main"}: <b>${kip.models.providerLabel(r)} ${kip.models.name(r)}</b>${kip.models.same([r, "checker"], [r, "worker"]) ? "" : html`, Kip Check on ${kip.models.providerLabel(r, "checker")} ${kip.models.deciderName(r)}`}</li>`);
+    const fast = kip.checker.fast;
+    const fastLine = fast && kip.checker.fastSettings.on
+      ? html`<li>Kip Check asks <b>${fast.name}</b> first${kip.checker.fastSettings.shadow ? " (watching only, it decides nothing yet)" : html`. When it isn't sure, ${kip.checker.fastSettings.unsure === "person" ? "a person decides" : "the model above decides"}`}.</li>`
+      : "";
     const top = html`<h1>AI model</h1>
       <p class="lead">Pick the AI that does Kip's work, and the one that checks each action before it runs. Kip's rules and approvals work the same on any of them.</p>
-      <div class="card"><b>Using now</b>${running.length ? html`<ul class="plain">${running}</ul>` : html`<p>No AI model yet.</p>`}
+      <div class="card"><b>Using now</b>${running.length ? html`<ul class="plain">${running}${fastLine}</ul>` : html`<p role="alert"><b>Kip needs an AI model to work.</b> Picking one is the first step: until then Kip can't do any work. It takes a minute.</p>`}
       ${s.saved() ? html`<p class="small muted">Chosen on this page by ${s.saved()!.savedBy}.</p>` : html`<p class="small muted">From kip.config.json and .env.</p>`}</div>
       ${s.problem ? html`<div class="card err" role="alert">${s.problem}</div>` : ""}`;
     if (s.managed) {

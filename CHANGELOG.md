@@ -5,6 +5,21 @@ All notable changes to Kip are listed here. Kip follows
 
 ## Unreleased
 
+- **Kip needs an AI model, and asks for one first.** Without one, every page
+  leads to the AI model page until a model is picked, and `kip setup` asks
+  for the AI first and won't leave the key or model name for later.
+- **The fast check can hand what it isn't sure of to a person.** Set
+  `policy.fast.unsure` to `"person"` and Kip Check needs no hosted model at
+  all. A yes/no server can add its own detail check (`detail_check: "held"`),
+  which asks you even when the score is high. `KIP_FAST_POLICY` in `.env` can
+  set the fast check's default; `policy.fast` in `kip.config.json` wins.
+- **Each check names its approval** in the activity log, so a check can be
+  matched with your answer.
+- **A stronger model when Kip Check isn't sure.** An unsure decision-model
+  answer now goes to Claude Sonnet once (on Claude), instead of the main model,
+  up to 2,000 times a month (`policy.router`). Set `escalateModel` to `""` to
+  keep the old ladder. If the fast check fails, Kip skips it for a minute
+  rather than waiting on it for every action.
 - **Reading the wrong file asks first.** Reads still run without a check,
   except when the owner named a file or folder and Kip is about to read a
   different one (another client's notes, the payroll sheet instead of the
@@ -75,9 +90,8 @@ All notable changes to Kip are listed here. Kip follows
   model, which settles only what it is very sure of. Off by default, and
   shadow mode (log only) when first turned on. See
   [docs/RULES.md](docs/RULES.md#the-fast-check).
-- **Cheaper Kip Check.** Each check now costs about 40% less on Claude Haiku
-  (about $0.12 per 1,000 checks, down from about $0.20), with the same
-  answers on the test sets. The fixed part of the prompt is cached, the action
+- **Cheaper Kip Check.** Each check now costs about 40% less on Claude Haiku,
+  with the same answers on the test sets. The fixed part of the prompt is cached, the action
   is sent compactly, answers are shorter and capped, and the reviewer gets the
   same treatment. Kip's own conversation turns are cached too.
 - **Command rules.** A logic rule can now test the commands an action runs,

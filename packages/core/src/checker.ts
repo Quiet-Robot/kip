@@ -22,8 +22,9 @@
 //    appear in the owner's own words or in the business's saved contacts.
 //    A new recipient always asks a person. The record check (records.ts) also
 //    asks when the action is aimed at a near-miss name, a look-alike client's
-//    file, or would clear fields the owner never mentioned. This layer can
-//    only ask, never allow.
+//    file, or would clear fields the owner never mentioned, and the detail
+//    check (details.ts) when a time, date or amount in the action isn't one
+//    the owner gave. This layer can only ask, never allow.
 //
 // 2b. The fast check (optional, off by default; see fast.ts). A small yes/no
 //    model that settles only what it is very sure of; shadow mode logs only.
@@ -55,6 +56,7 @@ import { RuleError } from "./logic.ts";
 import { allows, checkExamples, describeRule, guard, validateRules, type Facts, type LogicRule, type RuleExample, type RuleHit } from "./logic.ts";
 import { commandsOf } from "./commands.ts";
 import { recordMismatch } from "./records.ts";
+import { detailMismatch } from "./details.ts";
 import { actionText, fastSettings, type FastChecker, type FastSettings } from "./fast.ts";
 import { reviewerSettings, settle, type Review, type Reviewer, type ReviewerSettings, type ReviewRequest } from "./reviewer.ts";
 
@@ -344,7 +346,8 @@ export class Checker {
     if (!missing.length) {
       // The record check: the right action on the wrong record (see records.ts).
       if (!sends && input.tool.risk !== "change") return null;
-      const mismatch = recordMismatch(input.args, input.ownerText, input.tool.spec.name);
+      // Then the detail check: the right action with a wrong time, date or amount (see details.ts).
+      const mismatch = recordMismatch(input.args, input.ownerText, input.tool.spec.name) ?? detailMismatch(input.args, input.ownerText);
       return mismatch ? { decision: "ask", layer: "grounding", reason: mismatch } : null;
     }
     const who = missing.length === 1 ? missing[0] : `${missing.slice(0, -1).join(", ")} and ${missing[missing.length - 1]}`;

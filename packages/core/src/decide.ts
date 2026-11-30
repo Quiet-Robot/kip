@@ -117,7 +117,7 @@ export class Decider {
         properties: {
           answer: { type: "string", enum: q.answers.map(clean), description: "Exactly one of the allowed answers" },
           confidence: { type: "number", description: "0 to 1: how likely the answer is right" },
-          reason: { type: "string", description: "One short sentence" },
+          reason: { type: "string", description: "Why: one plain sentence of at most 15 words" },
         },
         required: ["answer", "confidence", "reason"],
         additionalProperties: false,
@@ -131,7 +131,7 @@ export class Decider {
     let ms = 0;
     for (const model of ladder) {
       try {
-        const turn = await this.models.turn(route, { system: SYSTEM, messages: [{ role: "user", content: prompt }], tools: [tool], maxTokens: 2000, effort: "low", model, decideTool: tool.name });
+        const turn = await this.models.turn(route, { system: SYSTEM, messages: [{ role: "user", content: prompt }], tools: [tool], maxTokens: 400, effort: "low", model, decideTool: tool.name });
         ms += turn.ms;
         const call = turn.content.find((b): b is Anthropic.ToolUseBlock => b.type === "tool_use" && b.name === tool.name);
         const d = (call?.input ?? {}) as { answer?: unknown; confidence?: unknown; reason?: unknown };

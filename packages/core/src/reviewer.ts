@@ -253,7 +253,7 @@ export function reviewPrompt(req: ReviewRequest): string {
   const owner = req.ownerText.map((t, i) => `<owner_message n="${i + 1}">\n${t}\n</owner_message>`).join("\n");
   const rules = [...req.ownerRules, ...(req.mode === "background" ? ["This is scheduled or automatic work: only the standing instruction above counts as the owner's words."] : [])];
   const action = { tool: req.tool, kind: req.risk, what_it_does: req.whatItDoes, summary: req.summary, arguments: req.args };
-  return `${owner}\n\n<business_rules>\n${rules.length ? rules.map((r) => `- ${r}`).join("\n") : "(none)"}\n</business_rules>\n\n<proposed_action>\n${JSON.stringify(action, null, 2)}\n</proposed_action>\n\n<why_it_was_held>\n${req.heldBecause}\n</why_it_was_held>`;
+  return `${owner}\n\n<business_rules>\n${rules.length ? rules.map((r) => `- ${r}`).join("\n") : "(none)"}\n</business_rules>\n\n<proposed_action>\n${JSON.stringify(action)}\n</proposed_action>\n\n<why_it_was_held>\n${req.heldBecause}\n</why_it_was_held>`;
 }
 
 export class ClaudeReviewer implements Reviewer {
@@ -266,8 +266,9 @@ export class ClaudeReviewer implements Reviewer {
       system: REVIEWER_SYSTEM,
       messages: [{ role: "user", content: reviewPrompt(req) }],
       tools: [REVIEW_TOOL],
-      maxTokens: 2000,
+      maxTokens: 500,
       effort: "low",
+      cache: "fixed",
       model: this.name,
       decideTool: REVIEW_TOOL.name,
     }), signal);

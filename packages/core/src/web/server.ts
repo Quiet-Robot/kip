@@ -22,7 +22,7 @@ import { clip as clipText, type Risk } from "../tools/types.ts";
 
 const AUTO_KINDS: Risk[] = ["read", "draft", "compute"];
 const PLAIN_ACTIONS: Record<string, string> = {
-  search_documents: "Search your documents", read_document: "Read one of your documents", find_contacts: "Look up contacts",
+  search_documents: "Search your documents", list_documents: "List your documents", read_document: "Read one of your documents", find_contacts: "Look up contacts",
   save_contact: "Add or update a contact", draft_email: "Write an email draft", send_email: "Send an email",
   run_code: "Run a program in a sandbox", calculate: "Do the math", remember: "Remember something you said",
 };

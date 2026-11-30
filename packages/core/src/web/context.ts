@@ -22,7 +22,7 @@ type Block = { type: string; id?: string; name?: string; input?: Record<string, 
 type Message = { role: string; content: string | Block[] };
 
 const READ_TOOLS = /(^|__)(read_document|search_documents)$/;
-const SKIP_TOOLS = /(^|__)(draft_email|send_email|reply|calculate|remember|save_contact|run_code)$/;
+const SKIP_TOOLS = /(^|__)(list_documents|draft_email|send_email|reply|calculate|remember|save_contact|run_code)$/;
 const resultText = (c: unknown): string =>
   typeof c === "string" ? c : Array.isArray(c) ? c.map((b) => (b && typeof b === "object" && "text" in b ? String((b as { text: unknown }).text) : "")).join("\n") : "";
 

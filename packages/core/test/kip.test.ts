@@ -6,7 +6,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Audit, Checker, DataRules, DEFAULT_POLICY, Models, builtinTools, addDocument, createKip, recipientsOf, ungrounded, createServer, gatewaySignature, openDb, quoteIsGenuine, run as exec, type Kip, type Job, defineTool, NoulChecker, fastSettings, type FastChecker } from "../src/index.ts";
+import { all, Audit, Checker, DataRules, DEFAULT_POLICY, Models, builtinTools, addDocument, createKip, recipientsOf, ungrounded, createServer, gatewaySignature, openDb, quoteIsGenuine, run as exec, type Kip, type Job, defineTool, NoulChecker, fastSettings, type FastChecker } from "../src/index.ts";
 import { LIVE_SCRIPT, LIVE_SCRIPT_HASH } from "../src/web/html.ts";
 import { FakeModel, call, text, isChecker, turnNo, lastUser, type FakeRequest } from "./fake-model.ts";
 
@@ -1025,5 +1025,102 @@ test("several drafts from one run each show their own email, and all wait on Nee
     assert.match(page.slice(sam), /Water through the ceiling/);
     const run = await (await app.request(`/runs/${r0.id}`, { headers: { cookie } })).text();
     assert.match(run, /<span class="pill waiting_approval">needs your OK<\/span>/);
+  } finally { await kip.close(); await fake.stop(); }
+});
+
+// ---------------- a run never ends on nothing ----------------
+
+const assistantTurns = (fake: FakeModel) => fake.requests.filter((q) => !isChecker(q) && !q.body.stream).length;
+
+test("an empty reply is never 'done': Kip asks the model to finish, and it writes the summary", async () => {
+  let k = 0;
+  const { fake, kip } = await makeKip((r) => {
+    if (isChecker(r)) return [call("decide", { covered: false, quote: "", confidence: 0.3, reason: "no" })];
+    if (r.body.stream) return []; // Kip's first try is streamed, which the fake can't answer; it asks again in one piece.
+    k++;
+    if (k === 1) return [call("search_documents", { query: "after hours" })];
+    if (k === 2) return [];
+    assert.match(JSON.stringify(r.messages.at(-1)), /kip_note.*You stopped without a reply/);
+    return [text("The after-hours surcharge is $75 flat.")];
+  });
+  try {
+    const r = await kip.engine.start({ jobId: "ask", input: { request: "What's our after-hours surcharge?" }, wait: true });
+    const done = kip.engine.getRun(r.id)!;
+    assert.equal(done.status, "done");
+    assert.equal(done.result, "The after-hours surcharge is $75 flat.");
+    assert.equal(assistantTurns(fake), 3);
+    assert.ok(kip.audit.list({ runId: r.id }).some((e) => e.action === "run.nudged"));
+  } finally { await kip.close(); await fake.stop(); }
+});
+
+test("a model that keeps giving nothing still ends with a summary Kip writes from the run, not from the model", async () => {
+  let k = 0;
+  const { fake, kip } = await makeKip((r) => {
+    if (isChecker(r)) return [call("decide", { covered: false, quote: "", confidence: 0.3, reason: "no" })];
+    if (r.body.stream) return []; // Kip's first try is streamed, which the fake can't answer; it asks again in one piece.
+    k++;
+    if (k === 1) return [call("draft_email", { to: "sara@acme.test", subject: "Your quote", body: "Hi Sara, $185." })];
+    return [];
+  });
+  try {
+    const r = await kip.engine.start({ jobId: "ask", input: { request: "Draft Sara a quote." }, wait: true });
+    const done = kip.engine.getRun(r.id)!;
+    assert.equal(done.status, "done");
+    assert.match(done.result!, /stopped before it wrote its own summary/);
+    assert.match(done.result!, /To sara@acme\.test: Your quote/);
+    assert.doesNotMatch(done.result!, /without a summary\.\)/);
+    assert.equal(assistantTurns(fake), 4, "two tries to finish, then Kip stops asking");
+  } finally { await kip.close(); await fake.stop(); }
+});
+
+test("a reply cut off by the length limit: the cut-off action isn't run, and the next step thinks less", async () => {
+  let k = 0;
+  const { fake, kip } = await makeKip((r) => {
+    if (isChecker(r)) return [call("decide", { covered: false, quote: "", confidence: 0.3, reason: "no" })];
+    if (r.body.stream) return []; // Kip's first try is streamed, which the fake can't answer; it asks again in one piece.
+    k++;
+    if (k === 1) return [call("search_documents", { query: "rates" }), call("draft_email", { to: "sara@acme.test", subject: "Quo" })];
+    if (k === 2) {
+      assert.match(JSON.stringify(r.messages.at(-1)), /Not run: your message hit the length limit/);
+      assert.equal((r.body.output_config as { effort?: string })?.effort, "low");
+      return [];
+    }
+    if (k === 3) {
+      assert.match(JSON.stringify(r.messages.at(-1)), /was cut off/);
+      assert.equal((r.body.output_config as { effort?: string })?.effort, "low");
+      return [text("Done: the service call is $185.")];
+    }
+    return [text("?")];
+  });
+  fake.stopFor = () => (k === 1 || k === 2 ? "max_tokens" : undefined);
+  try {
+    const r = await kip.engine.start({ jobId: "ask", input: { request: "Price a service call for Sara and draft it." }, wait: true });
+    const done = kip.engine.getRun(r.id)!;
+    assert.equal(done.status, "done");
+    assert.equal(done.result, "Done: the service call is $185.");
+    assert.equal(all(kip.db, "select * from outbox where run_id = ?", r.id).length, 0, "the cut-off draft never ran");
+  } finally { await kip.close(); await fake.stop(); }
+});
+
+test("a reply that only says what it will do next is sent back to do it; 'let me know' is a real ending", async () => {
+  let k = 0;
+  const { fake, kip } = await makeKip((r) => {
+    if (isChecker(r)) return [call("decide", { covered: false, quote: "", confidence: 0.3, reason: "no" })];
+    if (r.body.stream) return []; // Kip's first try is streamed, which the fake can't answer; it asks again in one piece.
+    k++;
+    if (k === 1) return [text("I'll read each email in the inbox now:")];
+    if (k === 2) return [call("list_documents", { folder: "inbox" })];
+    return [text("Two emails, both handled. Let me know if you want changes.")];
+  });
+  try {
+    addDocument(kip.db, "inbox/01-a.md", "01-a.md", "From: Ann <ann@example.test>\nSubject: Leak\n\nHelp");
+    addDocument(kip.db, "inbox/02-b.md", "02-b.md", "From: Bo <bo@example.test>\nSubject: Quote\n\nPrice?");
+    const r = await kip.engine.start({ jobId: "ask", input: { request: "Go through the inbox." }, wait: true });
+    const done = kip.engine.getRun(r.id)!;
+    assert.equal(done.status, "done");
+    assert.equal(done.result, "Two emails, both handled. Let me know if you want changes.");
+    const listed = fake.requests.filter((q) => !isChecker(q) && !q.body.stream)[2];
+    assert.match(JSON.stringify(listed.messages.at(-1)), /2 documents in inbox\/.*inbox\/01-a\.md \(from Ann <ann@example\.test>, \\"Leak\\"\)/);
+    assert.equal(k, 3);
   } finally { await kip.close(); await fake.stop(); }
 });

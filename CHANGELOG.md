@@ -70,9 +70,8 @@ All notable changes to Kip are listed here. Kip follows
   model, which settles only what it is very sure of. Off by default, and
   shadow mode (log only) when first turned on. See
   [docs/RULES.md](docs/RULES.md#the-fast-check).
-- **Cheaper Kip Check.** Each check now costs about 40% less on Claude Haiku
-  (about $0.12 per 1,000 checks, down from about $0.20), with the same
-  answers on the test sets. The fixed part of the prompt is cached, the action
+- **Cheaper Kip Check.** Each check now costs about 40% less on Claude Haiku,
+  with the same answers on the test sets. The fixed part of the prompt is cached, the action
   is sent compactly, answers are shorter and capped, and the reviewer gets the
   same treatment. Kip's own conversation turns are cached too.
 - **Command rules.** A logic rule can now test the commands an action runs,

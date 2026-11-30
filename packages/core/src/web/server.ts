@@ -92,6 +92,14 @@ export function createServer(kip: Kip, opts: ServerOptions) {
     contentSecurityPolicy: { defaultSrc: ["'self'"], styleSrc: ["'self'", "'unsafe-inline'"], imgSrc: ["'self'", "data:"], scriptSrc: ["'none'"], frameAncestors: ["'none'"], formAction: ["'self'"] },
     referrerPolicy: "same-origin",
   }));
+  // Every page and API answer shows the business's own data to a signed-in
+  // person. No shared cache in front of Kip (a proxy, a CDN, a hosted
+  // gateway) may keep one for the next visitor, and the browser doesn't keep
+  // it on disk after sign-out.
+  app.use("*", async (c, next) => {
+    await next();
+    if (!c.res.headers.has("cache-control")) c.res.headers.set("cache-control", "private, no-store");
+  });
   app.use("*", bodyLimit({ maxSize: 2 * 1024 * 1024, onError: (c) => c.text("That's too large.", 413) }));
 
   // Slow down password guessing: after 5 wrong tries from one address, wait.

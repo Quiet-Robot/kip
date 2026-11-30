@@ -13,10 +13,16 @@
 //
 //   for a block or ask rule, it is yes when ANY one command matches, and the
 //   program is matched by its name alone, so "/bin/rm" and "sudo rm" both
-//   count as rm.
+//   count as rm. Shell words in front of a command ("then rm", "do rm",
+//   "! rm") are looked past, and after a wrapper like sudo the command may
+//   start at any later word, since a wrapper's options can take values code
+//   doesn't know ("sudo --user bob rm"). The wrapper itself can be named
+//   too: a rule on "sudo" matches "sudo rm".
 //
 //   for an allow rule, it is yes only when EVERY command matches, word for
-//   word, with nothing in front.
+//   word, with nothing in front. A command that writes its output to a file
+//   ("echo x > notes.txt") is "can't tell": the rule named the program, not
+//   the file it would overwrite.
 //
 // Anything code can't read for sure, like $( ), backticks, "sh -c", "eval"
 // or an unclosed quote, is "can't tell", so it is never allowed by a rule and
@@ -32,7 +38,13 @@ export type CommandPattern = string | PatternWord[];
 export type Commands = string[][] | null;
 
 /** Programs that run another program given after them. */
-const WRAPPERS = new Set(["sudo", "doas", "env", "nohup", "nice", "time", "timeout", "command", "exec", "builtin", "stdbuf", "ionice", "chrt", "xargs", "watch"]);
+const WRAPPERS = new Set(["sudo", "doas", "env", "nohup", "nice", "time", "timeout", "command", "exec", "builtin", "stdbuf", "ionice", "chrt", "xargs", "watch", "coproc"]);
+/** Shell words that sit in front of a command without changing what it runs. */
+const KEYWORDS = new Set(["if", "then", "elif", "else", "do", "while", "until", "!"]);
+/** Shells that may turn up after a wrapper's options ("sudo --user bob sh -c ..."). */
+const LATER_SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish", "eval", "su", "busybox"]);
+/** Commands that send their output to a file. */
+const WRITES = new WeakSet<string[]>();
 /** Programs that run text as a new shell program, which code can't read. */
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish", "eval", "source", ".", "su", "busybox"]);
 
@@ -84,17 +96,29 @@ export function splitShell(code: string): Commands {
     word += c; inWord = true;
   }
   endCommand();
-  return commands.map(dropRedirects).filter((w) => w.length);
+  const read = commands.map(dropRedirects);
+  // "> data.db" on its own runs nothing and still empties the file.
+  if (read.some((w) => !w.length && WRITES.has(w))) return null;
+  return read.filter((w) => w.length);
 }
 
-/** Leaves out redirects like "> out.txt" and "2>&1": they say where output goes, not what runs. */
+/**
+ * Leaves out redirects like "> out.txt" and "2>&1": they say where output
+ * goes, not what runs. A command whose output goes to a file is remembered,
+ * so an allow rule doesn't wave it through (see startsWithPattern).
+ */
 function dropRedirects(words: string[]): string[] {
   const out: string[] = [];
+  const redirect = (op: string, target: string | undefined) => {
+    // "2>&1" and "> /dev/null" write no file.
+    if (op.includes(">") && !(target !== undefined && /^(&?\d+|&-|\/dev\/null)$/.test(target))) WRITES.add(out);
+  };
   for (let i = 0; i < words.length; i++) {
     const w = words[i];
-    if (/^\d*(>>?|<|>&|<&|&>>?)$/.test(w)) { i++; continue; }
-    if (/^\d*(>>?|<|>&|<&|&>>?)./.test(w)) continue;
-    out.push(w);
+    const m = /^\d*(>>?|<|>&|<&|&>>?)(.*)$/.exec(w);
+    if (!m) { out.push(w); continue; }
+    if (m[2]) redirect(m[1], m[2]);
+    else redirect(m[1], words[++i]);
   }
   return out;
 }
@@ -103,18 +127,28 @@ const ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const base = (w: string) => w.slice(w.lastIndexOf("/") + 1);
 
 /**
- * The command as a generous reader sees it: leading FOO=bar settings and
- * wrappers like sudo or env are dropped, and the program is its name alone.
- * null when what runs is text code can't read (sh -c, eval).
+ * The command as a generous reader sees it. Leading FOO=bar settings are
+ * dropped and a program is its name alone. Shell words like "then" and
+ * wrappers like sudo or env are looked past, so there can be several
+ * readings: the command from each of those words on, and, after a wrapper,
+ * from any later word, since a wrapper's options may take values code doesn't
+ * know ("sudo --user bob rm"). `unreadable` says what runs may be text code
+ * can't read (sh -c, eval, a program named by a variable).
  */
-function unwrap(words: string[]): string[] | null {
+function unwrap(words: string[]): { readings: string[][]; unreadable: boolean } {
+  const readings: string[][] = [];
+  const from = (k: number) => [base(words[k]), ...words.slice(k + 1)];
   let i = 0;
+  let wrapped = false;
   for (;;) {
     while (i < words.length && ASSIGN.test(words[i])) i++;
-    if (i >= words.length) return [];
+    if (i >= words.length) return { readings, unreadable: false };
     const prog = base(words[i]).toLowerCase();
-    if (SHELLS.has(prog) || unknowable(prog)) return null;
+    readings.push(from(i));
+    if (SHELLS.has(prog) || unknowable(prog)) return { readings, unreadable: true };
+    if (KEYWORDS.has(prog)) { i++; continue; }
     if (!WRAPPERS.has(prog)) break;
+    wrapped = true;
     i++;
     // Skip the wrapper's own options and values (sudo -u bob, timeout 5).
     while (i < words.length && (words[i].startsWith("-") || /^\d+[smhd]?$/.test(words[i]))) {
@@ -122,7 +156,14 @@ function unwrap(words: string[]): string[] | null {
       i++;
     }
   }
-  return [base(words[i]), ...words.slice(i + 1)];
+  let unreadable = false;
+  if (wrapped) {
+    for (let j = i + 1; j < words.length; j++) {
+      readings.push(from(j));
+      if (LATER_SHELLS.has(base(words[j]).toLowerCase())) unreadable = true;
+    }
+  }
+  return { readings, unreadable };
 }
 
 /** A program name made at run time ($TOOL, a * pattern) can't be read. */
@@ -146,12 +187,23 @@ export function patternProblem(p: unknown): string | null {
 
 /** Does one command start with the pattern? `strict` matches word for word; otherwise sudo, env and paths are looked past and case is ignored. */
 export function startsWithPattern(command: string[], pattern: CommandPattern, strict: boolean): boolean | null {
-  const words = strict ? command : unwrap(command);
-  if (words === null || unknowable(words[0])) return null;
   const pw = patternWords(pattern);
-  if (words.length < pw.length) return false;
-  const eq = (a: string, b: string) => (strict ? a === b : a.toLowerCase() === b.toLowerCase());
-  return pw.every((p, i) => (typeof p === "string" ? [p] : p).some((alt) => eq(words[i], alt.trim())));
+  const alts = (p: PatternWord) => (typeof p === "string" ? [p] : p).map((alt) => alt.trim());
+  if (strict) {
+    // Word for word. A shell running other text or a program named at run
+    // time can't be read; output sent over a file is more than the words the
+    // rule named.
+    const prog = command[0] === undefined ? "" : base(command[0]).toLowerCase();
+    if (SHELLS.has(prog) || unknowable(prog)) return null;
+    if (command.length < pw.length || !pw.every((p, i) => alts(p).includes(command[i]))) return false;
+    return WRITES.has(command) ? null : true;
+  }
+  // A program is its name alone on both sides: a rule on "/bin/rm" matches "rm".
+  const eq = (a: string, b: string, first: boolean) => a.toLowerCase() === (first ? base(b) : b).toLowerCase();
+  const starts = (words: string[]) => words.length >= pw.length && pw.every((p, i) => alts(p).some((alt) => eq(words[i], alt, i === 0)));
+  const { readings, unreadable } = unwrap(command);
+  if (readings.some(starts)) return true;
+  return unreadable ? null : false;
 }
 
 /** Argument names that carry a shell command. */

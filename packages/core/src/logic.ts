@@ -30,6 +30,13 @@
 // or ask rule any one command matching is enough, inside an allow rule every
 // command must match, and under a "not" the two swap.
 //
+// A test on an argument that holds a list (several recipients, every line's
+// price) is read the same careful way: inside a block or ask rule one item
+// passing is enough, inside an allow rule every item must pass, and under a
+// "not" the two swap. So "refuse mail to @rival.com" still refuses when one
+// of three recipients is at rival.com, and "allow mail to @acme.com" allows
+// only when all of them are.
+//
 // A rule may carry examples: actions it must match and actions it must not.
 // Kip works them out at startup and won't start if one comes out wrong, so a
 // rule is tested before it ever decides anything (an idea from the match and
@@ -47,7 +54,7 @@ export type Scalar = string | number | boolean;
 
 /** A test on one argument of the action. Exactly one comparison per test. */
 export interface ArgTest {
-  /** The argument's name; use dots for nested ones, like "lines.0.amount", and * for every item, like "items.*.unit_price". */
+  /** The argument's name; use dots for nested ones, like "lines.0.amount", and * for the items of a list, like "items.*.unit_price". */
   arg: string;
   is?: Scalar;
   in?: Scalar[];
@@ -256,7 +263,8 @@ export const leanOf = (r: LogicRule): Lean => (r.then === "allow" ? "no" : "yes"
 /**
  * The value at a dotted path, or undefined when any step is missing. A "*"
  * step goes into every item of a list: "items.*.unit_price" is the list of
- * every item's price, and a test on it passes only if every price does.
+ * every item's price. How a test reads a list (any item or every item)
+ * depends on where it sits; see evaluate.
  */
 function lookup(args: unknown, path: string[]): unknown {
   let v: unknown = args;
@@ -273,13 +281,17 @@ function lookup(args: unknown, path: string[]): unknown {
   return v;
 }
 
-/** A number from a number or text like "$1,250.00" or "1200"; null otherwise. */
+/**
+ * A number from a number or text like "$1,250.00" or "1200"; null otherwise.
+ * Commas count only as thousands separators in the usual places, so text
+ * that may be written another way ("1.250,00", "1,5") is not guessed at.
+ */
 export function toNumber(v: unknown): number | null {
   if (typeof v === "number") return Number.isFinite(v) ? v : null;
   if (typeof v !== "string") return null;
-  const s = v.trim().replace(/^[$€£]\s*/, "").replace(/,/g, "");
-  if (!/^-?\d+(\.\d+)?$/.test(s)) return null;
-  return Number(s);
+  const s = v.trim().replace(/^[$€£]\s*/, "");
+  if (!/^-?(\d+|\d{1,3}(,\d{3})+)(\.\d+)?$/.test(s)) return null;
+  return Number(s.replace(/,/g, ""));
 }
 
 const lower = (v: Scalar) => String(v).toLowerCase();
@@ -317,8 +329,8 @@ const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
  * Which answer is the careful one where a test sits. Most tests have one
- * reading; a command test over several commands has two (any or every), and
- * takes the one that leans this way.
+ * reading; a test over several commands, or on an argument that holds a
+ * list, has two (any or every), and takes the one that leans this way.
  */
 export type Lean = "yes" | "no";
 
@@ -354,8 +366,12 @@ export function evaluate(e: Expr, f: Facts, lean: Lean = "yes"): Truth {
   const empty = v === undefined || v === null || v === "" || (Array.isArray(v) && !v.length);
   if (op === "present") return t.present ? !empty : empty;
   if (empty) return false;
-  // A list (several recipients, several lines) passes only if every item does.
-  if (Array.isArray(v)) return and(...v.map((x) => compare(x, op, t[op])));
+  // A list (several recipients, several lines). Leaning yes: one item passing
+  // is enough. Leaning no: every item must pass.
+  if (Array.isArray(v)) {
+    const each = v.map((x) => compare(x, op, t[op]));
+    return lean === "yes" ? or(...each) : and(...each);
+  }
   return compare(v, op, t[op]);
 }
 

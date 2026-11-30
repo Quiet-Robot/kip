@@ -5,6 +5,25 @@ All notable changes to Kip are listed here. Kip follows
 
 ## Unreleased
 
+- **Kip Check reads lists and commands the careful way everywhere.** A rule
+  on a list (several recipients, every line's price) now holds or refuses
+  when **any one** item matches, and allows only when **every** item does,
+  the same as command rules. Before, a refuse rule for mail to `@rival.com`
+  didn't fire when another recipient was on the same email. If you wrote a
+  refuse or ask rule that relied on "every item must match", check its
+  examples. Command rules now look past shell words (`then rm`, `do rm`) and
+  wrapper options they don't know (`sudo --user bob rm`), a rule can name a
+  wrapper or shell itself (`sudo`, `bash`), and an allow rule no longer covers
+  a command that writes its output over a file (`echo x > notes.txt`).
+- **Tighter checks around the edges of Kip Check.** A web address counts as
+  named only when you wrote that host (`acme.com` no longer covers `acme.co`),
+  an address with letters from another alphabet always asks, and recipient
+  fields with names like `to_email` or `customerPhone` are checked. A
+  confidence outside 0 to 1 is never "sure". The fast check can't let an
+  action run when you have written rules it hasn't read. Numbers written like
+  `1.250,00` are "can't tell" instead of being misread. Kip won't start with a
+  wrong `policy.threshold` or a wrong kind of value in the other policy
+  settings.
 - **Documents stay in step with the folder.** Files you add to or change in
   the documents folder are searchable within a few seconds, without a
   restart. Files you delete drop out of search, so Kip can't quote a price

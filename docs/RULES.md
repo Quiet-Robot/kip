@@ -1,9 +1,9 @@
 # Your own rules, Kip's reviewer, and Kip Decide
 
 Kip Check decides, for every action Kip wants to take, whether it runs, waits
-for a person, or is refused. Most of that is code: fixed rules, then the
-recipient check, and only then a small decision model. This page covers what
-you can add yourself:
+for a person, or is refused. Most of that is code, in Kip's policy engine:
+fixed rules, then the recipient check. Only then is a small decision model
+asked. This page covers what you can add yourself:
 
 - **Logic rules**: if-then rules in `kip.config.json` that code works out
   exactly, before any AI is asked, including **command rules** for actions
@@ -67,6 +67,8 @@ always lands on the careful side:
 | `allow` | runs, no AI asked | Kip Check's model decides | next rule |
 
 ### Where rules sit in Kip Check
+
+Steps 1 to 5 are Kip's policy engine: all code, no model.
 
 1. Fixed rules refuse what is turned off and private data that may not leave.
 2. Your `block` and `ask` rules. A `block` that is surely true refuses even
@@ -265,8 +267,8 @@ match the owner's words; Kip then asks you even if the score is high.
 Kip Check hands an action on, one step at a time, and stops at the first
 clear answer:
 
-1. Code: fixed rules, data rules, and the recipient, record and detail
-   checks. Nothing after this can undo what code holds.
+1. The policy engine, in code: fixed rules, data rules, and the
+   recipient, record and detail checks. Nothing after this can undo what code holds.
 2. The fast check, if you set one, for what it is very sure of.
 3. The decision model (Claude Haiku by default).
 4. When that isn't sure, a stronger model once: Claude Sonnet by default when

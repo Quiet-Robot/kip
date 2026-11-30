@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Audit, Checker, DataRules, DEFAULT_POLICY, Models, builtinTools, createKip, recipientsOf, ungrounded, createServer, gatewaySignature, openDb, quoteIsGenuine, run as exec, type Kip, type Job, defineTool, NoulChecker, fastSettings, type FastChecker } from "../src/index.ts";
+import { Audit, Checker, DataRules, DEFAULT_POLICY, Models, builtinTools, addDocument, createKip, recipientsOf, ungrounded, createServer, gatewaySignature, openDb, quoteIsGenuine, run as exec, type Kip, type Job, defineTool, NoulChecker, fastSettings, type FastChecker } from "../src/index.ts";
 import { FakeModel, call, text, isChecker, turnNo, lastUser, type FakeRequest } from "./fake-model.ts";
 
 process.env.KIP_ALLOW_UNSAFE_LOCAL_EXEC = "1"; // tests run code with the local dev runner
@@ -869,4 +869,87 @@ test("fast check: speaks the yes/no question format, including Cloudflare's wrap
   assert.equal(b.p, 0.4);
   const q = seen[0] as { model: string; state: { owner_said: string }; questions: { covered: { type: string } } };
   assert.deepEqual([q.model, q.state.owner_said, q.questions.covered.type], ["jev-1.14.0", "Owner message 1: send it", "noul"]);
+});
+
+test("a draft shows the email it answers and where its numbers came from", async () => {
+  const email = "From: Paula Henderson <paula@example.test>\nDate: Monday, 9:12 AM\nSubject: Water heater quote?\n\nOur 50 gallon gas heater is leaking. What would a tankless one cost?\n\nThanks,\nPaula";
+  const { fake, kip } = await makeKip((r) => {
+    if (isChecker(r)) return [call("decide", { covered: true, quote: "Draft a reply", confidence: 0.9, reason: "Asked for a draft." })];
+    const t = turnNo(r);
+    if (t === 0) return [call("read_document", { path: "inbox/paula.md" }), call("search_documents", { query: "water heater" })];
+    if (t === 1) return [call("calculate", { expression: "3900 + 75" })];
+    if (t === 2) return [call("draft_email", { to: "paula@example.test", subject: "Re: Water heater quote?", body: "Hi Paula,\n\n- 50-gallon: $1,925 ($1,850 + $75 haul-away)\n- Tankless: $3,975\n- Gas line: $410" })];
+    return [text("Drafted a reply to Paula.")];
+  });
+  try {
+    addDocument(kip.db, "inbox/paula.md", "paula.md", email);
+    addDocument(kip.db, "price-sheet.md", "price-sheet.md", "# Prices\n- Install a 50-gallon gas water heater: $1,850\n- Install a tankless gas water heater: $3,900\n- Haul away the old water heater: $75\n");
+    const app = createServer(kip, { password: "correct horse" });
+    const ok = await app.request("/login", { method: "POST", body: new URLSearchParams({ name: "Dana", password: "correct horse" }) });
+    const cookie = ok.headers.get("set-cookie")!.split(";")[0];
+    const r0 = await kip.engine.start({ jobId: "ask", input: { request: "Read Paula Henderson's email and draft a reply with prices from our price sheet." }, wait: true });
+    assert.equal(r0.status, "done");
+    const page = await (await app.request(`/runs/${r0.id}`, { headers: { cookie } })).text();
+    // Named by what it is, and not "done" while the draft still needs a person.
+    assert.match(page, /<h1>Reply to Paula Henderson<\/h1>/);
+    assert.match(page, /<span class="pill waiting_approval">needs your OK<\/span>/);
+    // Her email, next to Kip's reply.
+    assert.match(page, /Paula Henderson wrote/);
+    assert.match(page, /What would a tankless one cost\?/);
+    assert.match(page, /Kip's reply/);
+    // Each price traced to a line, Kip's math, or flagged.
+    assert.match(page, /<b class="amt">\$1,850<\/b><span><span class="muted">Price sheet:<\/span> “Install a 50-gallon gas water heater: <mark>\$1,850<\/mark>”/);
+    assert.match(page, /<b class="amt">\$1,925<\/b><span><span class="muted">Kip added it up:<\/span> \$1,850 \+ \$75/);
+    assert.match(page, /<b class="amt">\$3,975<\/b><span><span class="muted">Kip added it up:<\/span> 3,900 \+ 75/);
+    assert.match(page, /<li class="unsure"><b class="amt">\$410<\/b><span>Not in anything Kip read/);
+    assert.match(page, /1 to check/);
+    // The same card waits on Home and on Needs your OK, and counts.
+    const home = await (await app.request("/", { headers: { cookie } })).text();
+    assert.match(home, /1 thing waiting for your OK/);
+    assert.match(home, /Paula Henderson wrote/);
+    const approvals = await (await app.request("/approvals", { headers: { cookie } })).text();
+    assert.match(approvals, /Paula Henderson wrote/);
+    assert.match(approvals, new RegExp(`href="/runs/${r0.id}#reply">Ask Kip to change it`));
+    assert.match(approvals, /<span class="count">1<\/span>/);
+    // The Outbox only holds what a person approved; it points to the draft instead.
+    const before = await (await app.request("/outbox", { headers: { cookie } })).text();
+    assert.match(before, /1 draft waiting for your OK/);
+    assert.doesNotMatch(before, /Approve and send/);
+    // Once approved it's no longer waiting.
+    const ob = kip.db.prepare("select id from outbox").get() as { id: string };
+    const sent = await app.request(`/outbox/${ob.id}/send`, { method: "POST", headers: { cookie }, body: new URLSearchParams({ back: "/approvals" }) });
+    assert.equal(sent.headers.get("location"), "/approvals");
+    const after = await (await app.request(`/runs/${r0.id}`, { headers: { cookie } })).text();
+    assert.match(after, /<span class="pill done">done<\/span>/);
+    const outbox = await (await app.request("/outbox", { headers: { cookie } })).text();
+    assert.match(outbox, /<h2>Approved, send it yourself<\/h2>/);
+    assert.doesNotMatch(outbox, /Approve and send/);
+  } finally { await kip.close(); await fake.stop(); }
+});
+
+test("several drafts from one run each show their own email, and all wait on Needs your OK", async () => {
+  const { fake, kip } = await makeKip((r) => {
+    if (isChecker(r)) return [call("decide", { covered: true, quote: "draft replies", confidence: 0.9, reason: "Asked for drafts." })];
+    const t = turnNo(r);
+    if (t === 0) return [call("search_documents", { query: "inbox" })];
+    if (t === 1) return [call("draft_email", { to: "hannah@example.test", subject: "Re: Faucet + sump pump", body: "Hi Hannah, total $835." }), call("draft_email", { to: "sam@example.test", subject: "Re: Leak!!", body: "Hi Sam, we can come today." })];
+    return [text("Drafted two replies.")];
+  });
+  try {
+    addDocument(kip.db, "inbox/05-brooks.md", "05-brooks.md", "From: Hannah Brooks <hannah@example.test>\nSubject: Faucet + sump pump\n\nCan you match 20% off? inbox");
+    addDocument(kip.db, "inbox/08-patel.md", "08-patel.md", "From: Sam Patel <sam@example.test>\nSubject: Leak!!\n\nWater through the ceiling. inbox");
+    const app = createServer(kip, { password: "correct horse" });
+    const ok = await app.request("/login", { method: "POST", body: new URLSearchParams({ name: "Dana", password: "correct horse" }) });
+    const cookie = ok.headers.get("set-cookie")!.split(";")[0];
+    const r0 = await kip.engine.start({ jobId: "ask", input: { request: "Go through the inbox and draft replies." }, wait: true });
+    const page = await (await app.request("/approvals", { headers: { cookie } })).text();
+    assert.match(page, /<span class="count">2<\/span>/);
+    const hannah = page.indexOf("Hannah Brooks wrote"), sam = page.indexOf("Sam Patel wrote");
+    assert.ok(hannah > 0 && sam > hannah, "both drafts listed with their own emails");
+    assert.match(page.slice(hannah, sam), /match 20% off/);
+    assert.doesNotMatch(page.slice(hannah, sam), /Water through the ceiling/);
+    assert.match(page.slice(sam), /Water through the ceiling/);
+    const run = await (await app.request(`/runs/${r0.id}`, { headers: { cookie } })).text();
+    assert.match(run, /<span class="pill waiting_approval">needs your OK<\/span>/);
+  } finally { await kip.close(); await fake.stop(); }
 });

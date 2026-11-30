@@ -344,7 +344,7 @@ export function createServer(kip: Kip, opts: ServerOptions) {
       ${r.status === "done" ? html`<form method="post" action="/runs/${r.id}/reply" class="card" id="reply"><label for="reply-text">${drafts.length ? "Want changes? Tell Kip" : "Reply to Kip"}</label><textarea id="reply-text" name="text" placeholder="${drafts.length ? "Make it shorter, or offer Friday instead." : "Ask a follow-up, or tell Kip what to do next."}" required></textarea><p><button class="btn">Send to Kip</button></p></form>` : ""}
       ${r.status === "running" || r.status === "waiting_approval" ? html`<form method="post" action="/runs/${r.id}/stop" class="inline"><button class="btn light">Stop this</button></form>` : ""}
       <h2>What was asked</h2>${owner.map((t) => html`<div class="card"><div class="result">${t}</div></div>`)}
-      <h2>What Kip did</h2>${events.length ? events.map(stepLine) : html`<p class="empty">Nothing yet.</p>`}
+      <h2>What Kip did</h2>${whoDecided(events)}${events.length ? events.map(stepLine) : html`<p class="empty">Nothing yet.</p>`}
       ${r.input_tokens + r.output_tokens && kip.config.showUsage !== false && !kip.config.demo ? html`<p class="small muted">AI used for this work: ${(r.input_tokens + r.output_tokens).toLocaleString("en-US")} tokens${r.route === "local" ? ", on this machine" : ""}.</p>` : ""}`,
       live ? 5 : undefined, 200, live);
   });
@@ -626,12 +626,28 @@ export function createServer(kip: Kip, opts: ServerOptions) {
     if (!rows.length) return html`<p class="empty">Nothing yet. Pick a job above.</p>`;
     return html`<table><tr><th>What</th><th>Status</th><th>Started</th></tr>${rows.map((r) => html`<tr><td><a href="/runs/${r.id}">${r.title}</a><div class="small muted">${kip.engine.job(r.job)?.name ?? r.job}${r.mode === "background" ? " · automatic" : ""}</div></td><td><span class="pill ${statusOf(r)}">${STATUS_WORDS[statusOf(r)]}</span></td><td class="small">${r.created_at.slice(0, 16).replace("T", " ")}</td></tr>`)}</table>`;
   }
+  /** One line above the steps: how many actions were checked, and who decided them. */
+  function whoDecided(events: ReturnType<Kip["audit"]["list"]>) {
+    const checks = events.filter((e) => e.action === "check").map((e) => deciderOf(e.detail as CheckDetail));
+    if (!checks.length) return "";
+    const counts = new Map<string, number>();
+    for (const c of checks) counts.set(c, (counts.get(c) ?? 0) + 1);
+    return html`<p class="small muted">Kip Check looked at ${checks.length} action${checks.length === 1 ? "" : "s"}: ${[...counts].map(([who, n]) => `${n} decided by ${who}`).join(", ")}.</p>`;
+  }
   function stepLine(e: ReturnType<Kip["audit"]["list"]>[number]) {
     const d = e.detail as Record<string, string | number | string[] | undefined>;
     const t = e.at.slice(11, 19);
     switch (e.action) {
       case "run.started": return html`<div class="step"><span class="dot"></span><div>${t} Started on ${d.route === "local" ? "the local model" : String(d.model)}${(d.redacted as number) > 0 ? ` · ${d.redacted} private value(s) hidden from the AI` : ""}</div></div>`;
-      case "check": return html`<div class="step"><span class="dot ${d.decision}"></span><div>${t} <span class="mono">${d.tool}</span> · ${d.decision === "allow" ? "allowed" : d.decision === "ask" ? "held for a person" : "refused"} <span class="muted small">(${d.layer === "rules" ? "fixed rule" : d.layer === "logic" ? "your rule" : d.layer === "grounding" ? "recipient check" : d.layer === "reviewer" ? "Kip's reviewer" : "checker"}: ${d.reason}${d.quote ? `; owner said “${d.quote}”` : ""}${typeof d.ms === "number" && d.ms > 0 ? ` · ${d.ms} ms` : ""})</span></div></div>`;
+      case "check": {
+        const c = e.detail as CheckDetail;
+        const who = deciderOf(c), fastName = c.fast ? modelLabel(c.fast.model) : "";
+        // When a fast check was asked but didn't settle it, say so, so it's clear who did.
+        const note = c.layer === "checker" && c.fast && !c.fast.shadow && who !== fastName
+          ? ("error" in c.fast ? ` · ${fastName} didn't answer, so ${who} decided` : ` · ${fastName} left it to ${who}`)
+          : "";
+        return html`<div class="step"><span class="dot ${d.decision}"></span><div>${t} <span class="mono">${d.tool}</span> · ${d.decision === "allow" ? "allowed" : d.decision === "ask" ? "held for a person" : "refused"} <span class="decider small">by ${who}</span> <span class="muted small">(${d.layer === "rules" ? "fixed rule" : d.layer === "logic" ? "your rule" : d.layer === "grounding" ? "recipient check" : d.layer === "reviewer" ? "Kip's reviewer" : "checker"}: ${d.reason}${d.quote ? `; owner said “${d.quote}”` : ""}${typeof d.ms === "number" && d.ms > 0 ? ` · ${d.ms} ms` : ""}${note})</span></div></div>`;
+      }
       case "tool.ran": return html`<div class="step"><span class="dot allow"></span><div>${t} Ran <span class="mono">${d.tool}</span> <span class="muted small">${d.ms} ms</span></div></div>`;
       case "tool.error": return html`<div class="step"><span class="dot block"></span><div>${t} <span class="mono">${d.tool}</span> failed: ${d.error}</div></div>`;
       case "approval.approved": case "approval.denied": return html`<div class="step"><span class="dot ${e.action.endsWith("approved") ? "allow" : "block"}"></span><div>${t} ${e.actor.replace("person:", "")} ${e.action.endsWith("approved") ? "approved" : "declined"} <span class="mono">${d.tool}</span>${d.note ? ` · “${d.note}”` : ""}</div></div>`;
@@ -645,6 +661,27 @@ export function createServer(kip: Kip, opts: ServerOptions) {
     }
   }
   return app;
+}
+
+/** What a "check" entry in the activity log holds (engine.ts). */
+type CheckDetail = { layer?: string; checker?: string; fast?: { p: number; model: string; shadow: boolean } | { error: string; model: string; shadow: boolean } };
+
+/** A model's name for people: "sithu-1" is Sithu, others as they are named. */
+export function modelLabel(model: string | undefined) {
+  if (!model) return "Kip Check";
+  return /^sithu\b/i.test(model) ? "Sithu" : model;
+}
+
+/**
+ * Who decided one checked action: Kip's code (a fixed rule, the owner's rule,
+ * the recipient or record check), the fast check (Sithu) when it settled it,
+ * or the decision model. Read from the log entry, never from the model.
+ */
+export function deciderOf(c: CheckDetail): string {
+  if (c.layer === "rules" || c.layer === "logic" || c.layer === "grounding" || c.layer === "records" || c.layer === "detail") return "Kip's rules";
+  if (c.layer === "reviewer") return "Kip's reviewer";
+  if (c.fast && "p" in c.fast && !c.fast.shadow && c.checker === c.fast.model) return modelLabel(c.fast.model);
+  return modelLabel(c.checker);
 }
 
 interface ApprovalRow { id: string; run_id: string; tool: string; args: string; summary: string; reason: string; status: string; decided_by: string | null; decided_at: string | null; note: string | null; created_at: string }

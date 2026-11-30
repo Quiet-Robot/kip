@@ -142,7 +142,7 @@ export const LIVE_SCRIPT_HASH = `sha256-${createHash("sha256").update(LIVE_SCRIP
 export function page(opts: { title: string; active?: string; user?: string; waiting?: number; refresh?: number; live?: boolean; business: string }, body: Html) {
   const nav = [
     ["/", "Home"], ["/approvals", "Needs your OK"], ["/runs", "Work"], ["/outbox", "Outbox"],
-    ["/contacts", "Contacts"], ["/notes", "Notes"], ["/rules", "Rules"], ["/settings/ai", "AI model"], ["/activity", "Activity"],
+    ["/contacts", "Contacts"], ["/notes", "Notes"], ["/rules", "Policy engine"], ["/settings/ai", "AI model"], ["/activity", "Activity"],
   ];
   return html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${opts.title} · Kip</title>${opts.refresh ? raw(opts.live ? `<noscript><meta http-equiv="refresh" content="${opts.refresh}"></noscript>` : `<meta http-equiv="refresh" content="${opts.refresh}">`) : ""}<style>${raw(CSS)}</style></head>

@@ -5,6 +5,7 @@ import { existsSync, readFileSync, watch, type FSWatcher } from "node:fs";
 import { resolve } from "node:path";
 import { Audit } from "./audit.ts";
 import { Decider } from "./decide.ts";
+import { PaymentHistory } from "./money.ts";
 import { Checker, DEFAULT_POLICY, TOOL_MODES, type Policy, type ToolMode } from "./checker.ts";
 import { DataRules, DEFAULT_RULES, type DataRule } from "./datarules.ts";
 import { all, now, one, openDb, run, type Db } from "./db.ts";
@@ -173,6 +174,13 @@ export async function createKip(config: KipConfig, opts: { jobs?: Job[]; extraTo
   const jobs = [askKip, ...(opts.jobs ?? [])];
   // A rule whose own examples come out wrong stops Kip here, before it decides anything.
   checker.checkExamples(tools);
+  checker.payments = new PaymentHistory(db);
+  const missingMoney = checker.checkMoneyTools(tools);
+  if (missingMoney.length) audit.log("money.missing", { tools: missingMoney, note: "listed in policy.money.tools but not available; payments through them ask a person" }, { actor: "system" });
+  if (checker.moneySettings.on) {
+    const m = checker.moneySettings;
+    audit.log("money.on", { currency: m.currency, perPayment: m.perPayment, perDay: m.perDay, perMonth: m.perMonth, tools: Object.keys(m.tools), knownPayees: m.knownPayees.length, modelCheck: m.modelCheck, backgroundMayPay: m.backgroundMayPay }, { actor: "system" });
+  }
   checker.reviewer = checker.reviewerSettings.on ? (opts.reviewer ?? reviewerFrom(checker.reviewerSettings, models, process.env, opts.fetch)) : null;
   checker.fast = checker.fastSettings.on ? (opts.fast ?? fastFrom(checker.fastSettings, process.env, opts.fetch)) : null;
   if (checker.fast) audit.log("fast.on", { fast: checker.fast.name, where: checker.fast.where, shadow: checker.fastSettings.shadow, allowAt: checker.fastSettings.allowAt, askAt: checker.fastSettings.askAt, unsure: checker.fastSettings.unsure }, { actor: "system" });

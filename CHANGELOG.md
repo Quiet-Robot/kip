@@ -5,6 +5,11 @@ All notable changes to Kip are listed here. Kip follows
 
 ## Unreleased
 
+- **Reading the wrong file asks first.** Reads still run without a check,
+  except when the owner named a file or folder and Kip is about to read a
+  different one (another client's notes, the payroll sheet instead of the
+  schedule). Then a person is asked. Tools in `policy.autoAllow` are left
+  alone.
 - **The AI model page.** Pick Kip's model in a few clicks: choose a provider,
   paste a key, press Find models to list what your key can use, and Save. Save
   makes a real test call first and only switches if the model answers and uses

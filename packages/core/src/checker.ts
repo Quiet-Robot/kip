@@ -57,7 +57,7 @@ import type { Risk, Tool } from "./tools/types.ts";
 import { RuleError } from "./logic.ts";
 import { allows, checkExamples, describeRule, guard, validateRules, type Facts, type LogicRule, type RuleExample, type RuleHit } from "./logic.ts";
 import { commandsOf } from "./commands.ts";
-import { recordMismatch } from "./records.ts";
+import { readMismatch, recordMismatch } from "./records.ts";
 import { detailMismatch } from "./details.ts";
 import { actionText, fastSettings, type FastChecker, type FastSettings } from "./fast.ts";
 import { reviewerSettings, settle, type Review, type Reviewer, type ReviewerSettings, type ReviewRequest } from "./reviewer.ts";
@@ -414,6 +414,11 @@ export class Checker {
     if (held?.decision === "block") return held;
     if (fixed?.decision === "ask") return fixed;
     if (held) return held;
+    // A read of a different file than the one the owner named asks (see records.ts).
+    if (fixed?.decision === "allow" && input.tool.risk === "read" && !this.policy.autoAllow.includes(input.tool.spec.name)) {
+      const wrong = readMismatch(input.args, input.ownerText);
+      if (wrong) return { decision: "ask", layer: "grounding", reason: wrong };
+    }
     if (fixed) return fixed; // read, draft or compute, or trusted by the owner
     return this.grounding(input) ?? this.logicAllow(input);
   }

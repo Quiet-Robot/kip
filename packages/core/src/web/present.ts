@@ -32,7 +32,7 @@ export function emailPreview(e: EmailView, extra?: Html): Html {
   return html`<div class="email" role="group" aria-label="Email preview">
     <dl class="email-head">
       ${e.from ? html`<div><dt>From</dt><dd>${e.from}</dd></div>` : ""}
-      <div><dt>To</dt><dd>${e.to}</dd></div>
+      ${e.to ? html`<div><dt>To</dt><dd>${e.to}</dd></div>` : ""}
       ${e.cc ? html`<div><dt>Cc</dt><dd>${e.cc}</dd></div>` : ""}
       <div><dt>Subject</dt><dd class="email-subject">${e.subject || html`<span class="muted">${e.subjectNote ?? "(no subject)"}</span>`}</dd></div>
       ${e.date ? html`<div><dt>Date</dt><dd>${e.date}</dd></div>` : ""}

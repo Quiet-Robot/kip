@@ -6,11 +6,12 @@ import { Hono, type Context } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import { secureHeaders } from "hono/secure-headers";
 import { bodyLimit } from "hono/body-limit";
+import { streamSSE } from "hono/streaming";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import type { Kip } from "../app.ts";
 import { all, one, run as exec, now } from "../db.ts";
-import type { RunRow } from "../engine.ts";
-import { html, page, raw, type Html } from "./html.ts";
+import type { LiveEvent, RunRow } from "../engine.ts";
+import { html, LIVE_SCRIPT_HASH, page, raw, type Html } from "./html.ts";
 import { editableFields, emailPreview, fileTitle, md, presentAction, type EmailView } from "./present.ts";
 import { draftContext, type DraftContext } from "./context.ts";
 import { TOOL_MODES, type ToolMode } from "../checker.ts";
@@ -89,7 +90,7 @@ export function createServer(kip: Kip, opts: ServerOptions) {
 
   // No outside scripts, no framing, no sniffing. Pages use inline CSS only.
   app.use("*", secureHeaders({
-    contentSecurityPolicy: { defaultSrc: ["'self'"], styleSrc: ["'self'", "'unsafe-inline'"], imgSrc: ["'self'", "data:"], scriptSrc: ["'none'"], frameAncestors: ["'none'"], formAction: ["'self'"] },
+    contentSecurityPolicy: { defaultSrc: ["'self'"], styleSrc: ["'self'", "'unsafe-inline'"], imgSrc: ["'self'", "data:"], scriptSrc: [`'${LIVE_SCRIPT_HASH}'`], frameAncestors: ["'none'"], formAction: ["'self'"] },
     referrerPolicy: "same-origin",
   }));
   // Every page and API answer shows the business's own data to a signed-in
@@ -155,8 +156,8 @@ export function createServer(kip: Kip, opts: ServerOptions) {
   const draftsWaiting = () => all<OutboxRow>(kip.db, "select * from outbox where status = 'draft' and kind = 'email' order by created_at");
   /** A run that finished but left a draft for a person reads "needs your OK", not "done". */
   const statusOf = (r: RunRow) => r.status === "done" && one(kip.db, "select 1 from outbox where run_id = ? and status = 'draft' and kind = 'email'", r.id) ? "waiting_approval" : r.status;
-  const render = (c: Context, title: string, active: string, body: Html, refresh?: number, status: 200 | 409 = 200) =>
-    c.html(page({ title, active, user: who(c) ?? undefined, waiting: waiting(), refresh, business }, body), status);
+  const render = (c: Context, title: string, active: string, body: Html, refresh?: number, status: 200 | 409 = 200, live = false) =>
+    c.html(page({ title, active, user: who(c) ?? undefined, waiting: waiting(), refresh, live, business }, body), status);
 
   // ----- webhooks (outside systems start background work; no session) -----
   app.post("/hooks/:job/:token", async (c) => {
@@ -320,7 +321,7 @@ export function createServer(kip: Kip, opts: ServerOptions) {
     const working = r.status === "running";
     const live = working && c.req.query("live") !== "0";
     const liveBar = !working ? "" : live
-      ? html`<p class="live" role="status">Kip is working. This page updates every 5 seconds. <a href="/runs/${r.id}?live=0">Pause updates</a></p>`
+      ? html`<p class="live" role="status">Kip is working. This page updates as Kip goes. <a href="/runs/${r.id}?live=0">Pause updates</a></p>`
       : html`<p class="live" role="status">Updates are paused. <a href="/runs/${r.id}?live=0">Check now</a> <a href="/runs/${r.id}">Resume updates</a></p>`;
     return render(c, title, "/runs", html`
       ${liveBar}
@@ -331,6 +332,7 @@ export function createServer(kip: Kip, opts: ServerOptions) {
           kip.config.demo && kip.config.demo !== "live" ? "scripted demo answers" : "",
           `started ${when(r.created_at)}`,
         ].filter(Boolean).join(" · ")}</p>
+      ${live ? html`<div class="card" id="live-answer" hidden><b>Kip is writing</b><div class="result" data-text aria-live="polite"></div></div>` : ""}
       ${approvals.filter((a) => a.status === "pending").map(approvalCard)}
       ${drafts.length ? html`<h2>${drafts.some((o) => o.status === "draft") ? "Ready for your OK" : "What Kip wrote"}</h2>${drafts.map((o) => draftCard(o, `/runs/${r.id}`))}` : ""}
       ${r.result ? html`<div class="card"><b>Kip's summary</b><div style="margin-top:6px">${md(r.result)}</div></div>` : ""}
@@ -340,7 +342,50 @@ export function createServer(kip: Kip, opts: ServerOptions) {
       <h2>What was asked</h2>${owner.map((t) => html`<div class="card"><div class="result">${t}</div></div>`)}
       <h2>What Kip did</h2>${events.length ? events.map(stepLine) : html`<p class="empty">Nothing yet.</p>`}
       ${r.input_tokens + r.output_tokens && kip.config.showUsage !== false && !kip.config.demo ? html`<p class="small muted">AI used for this work: ${(r.input_tokens + r.output_tokens).toLocaleString("en-US")} tokens${r.route === "local" ? ", on this machine" : ""}.</p>` : ""}`,
-      live ? 5 : undefined);
+      live ? 5 : undefined, 200, live);
+  });
+
+  // Live updates for a run page: the answer as it is written, then "change"
+  // when there is something new to show (the page reloads for it). Server-sent
+  // events, because updates only flow one way and they pass through ordinary
+  // HTTP proxies, including a hosted gateway. A connection lasts at most a
+  // couple of minutes; the browser reconnects on its own.
+  app.get("/runs/:id/events", (c) => {
+    const id = c.req.param("id");
+    const r = one<RunRow>(kip.db, "select * from runs where id = ?", id);
+    if (!r) return c.text("Not found", 404);
+    return streamSSE(c, async (sse) => {
+      if (r.status !== "running") {
+        await sse.writeSSE({ event: "change", data: JSON.stringify({ status: r.status }) });
+        return;
+      }
+      let closed = false;
+      let wake: () => void = () => {};
+      const queue: LiveEvent[] = [];
+      const on = (e: LiveEvent) => { queue.push(e); wake(); };
+      kip.engine.live.on(`run:${id}`, on);
+      sse.onAbort(() => { closed = true; wake(); });
+      const until = Date.now() + 100_000;
+      try {
+        // The run can finish between reading it above and listening here.
+        const now = one<RunRow>(kip.db, "select status from runs where id = ?", id);
+        if (now && now.status !== "running") queue.push({ type: "change", runId: id, status: "step" });
+        while (!closed && Date.now() < until) {
+          if (!queue.length) {
+            await new Promise<void>((res) => { wake = res; setTimeout(res, 15_000); });
+            if (!queue.length) { await sse.write(": still here\n\n"); continue; }
+          }
+          // Only the newest text matters; it holds the whole answer so far.
+          const batch = queue.splice(0);
+          const change = batch.find((e) => e.type === "change");
+          const text = [...batch].reverse().find((e) => e.type === "text");
+          if (text) await sse.writeSSE({ event: "text", data: JSON.stringify({ text: text.text }) });
+          if (change) { await sse.writeSSE({ event: "change", data: JSON.stringify({ status: change.status }) }); break; }
+        }
+      } finally {
+        kip.engine.live.off(`run:${id}`, on);
+      }
+    });
   });
   app.post("/runs/:id/reply", async (c) => {
     const b = await c.req.parseBody();

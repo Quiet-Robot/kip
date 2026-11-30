@@ -3,9 +3,11 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Audit, Checker, DataRules, DEFAULT_POLICY, Models, builtinTools, addDocument, createKip, recipientsOf, ungrounded, createServer, gatewaySignature, openDb, quoteIsGenuine, run as exec, type Kip, type Job, defineTool, NoulChecker, fastSettings, type FastChecker } from "../src/index.ts";
+import { LIVE_SCRIPT, LIVE_SCRIPT_HASH } from "../src/web/html.ts";
 import { FakeModel, call, text, isChecker, turnNo, lastUser, type FakeRequest } from "./fake-model.ts";
 
 process.env.KIP_ALLOW_UNSAFE_LOCAL_EXEC = "1"; // tests run code with the local dev runner
@@ -478,7 +480,11 @@ test("web app: password guessing is slowed down, and pages carry security header
     for (let i = 0; i < 5; i++) assert.equal((await login("wrong")).status, 401);
     assert.equal((await login("correct horse")).status, 429, "even the right password waits after 5 wrong tries");
     const page = await app.request("/login");
-    assert.match(page.headers.get("content-security-policy") ?? "", /script-src 'none'/);
+    // The only script allowed is Kip's own live-update script, by its exact hash.
+    const csp = page.headers.get("content-security-policy") ?? "";
+    assert.match(csp, /script-src 'sha256-[A-Za-z0-9+/=]+'(;|$)/);
+    assert.ok(csp.includes(`script-src '${LIVE_SCRIPT_HASH}'`));
+    assert.equal(LIVE_SCRIPT_HASH, `sha256-${createHash("sha256").update(LIVE_SCRIPT).digest("base64")}`);
     assert.equal(page.headers.get("x-frame-options"), "SAMEORIGIN");
     assert.equal(page.headers.get("cache-control"), "private, no-store", "no cache may keep a page for the next visitor");
   } finally { await kip.close(); }

@@ -62,6 +62,12 @@ export interface TurnRequest {
    * OpenAI-compatible providers that cache do it on their own.
    */
   cache?: "fixed" | "conversation";
+  /**
+   * Called with each piece of the answer as the model writes it, so a person
+   * watching sees it appear. Only the Anthropic cloud route streams; other
+   * providers answer in one piece.
+   */
+  onText?: (delta: string) => void;
 }
 
 export interface Turn {
@@ -82,6 +88,8 @@ export interface Turn {
 export interface RouteConfig extends BackendConfig {
   effort?: TurnRequest["effort"];
   checkerEffort?: TurnRequest["effort"];
+  /** Effort for a short question asked through "Ask Kip" (default low): quick answers come back sooner. */
+  quickEffort?: TurnRequest["effort"];
   /** The model Kip Check asks first, on the same provider. Default claude-haiku-5-5 on Anthropic's cloud, otherwise the worker's model. */
   deciderModel?: string;
   /** Kip Check on its own provider (e.g. Grok works, Haiku checks). Fields it leaves out come from the route when the provider is the same. */
@@ -221,6 +229,9 @@ function makeBackend(route: Route, role: Role, c: RouteConfig, env: Record<strin
   };
 }
 
+/** Connections found not to pass streams on; they get one-piece answers from then on. */
+const noStream = new WeakSet<object>();
+
 async function anthropicCloudTurn(client: Anthropic, c: RouteConfig, req: TurnRequest, model: string): Promise<Omit<Turn, "ms">> {
   if (req.decideTool && model.startsWith("claude-haiku")) {
     // Kip Check on Haiku: one forced call to the decide tool, schema
@@ -243,7 +254,7 @@ async function anthropicCloudTurn(client: Anthropic, c: RouteConfig, req: TurnRe
   // retries on a fallback model inside the same call. Haiku has no
   // server-side fallback, so a Haiku turn is a plain call.
   const haiku = model.startsWith("claude-haiku");
-  const res = await client.beta.messages.create({
+  const params = {
     model,
     max_tokens: req.maxTokens ?? 16000,
     system: systemFor(req),
@@ -252,7 +263,27 @@ async function anthropicCloudTurn(client: Anthropic, c: RouteConfig, req: TurnRe
     output_config: { effort: req.effort ?? c.effort ?? "high" },
     ...(haiku ? {} : { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }),
     ...(req.cache === "conversation" ? { cache_control: { type: "ephemeral" as const } } : {}),
-  });
+  };
+  let res;
+  if (req.onText && !noStream.has(client)) {
+    // Streamed, so the answer shows up as it is written. The finished message is the same as an unstreamed one.
+    const onText = req.onText;
+    let sent = false;
+    try {
+      const stream = client.beta.messages.stream(params as Parameters<typeof client.beta.messages.stream>[0]);
+      stream.on("text", (delta) => { sent = true; onText(delta); });
+      res = await stream.finalMessage();
+    } catch (err) {
+      // Something between Kip and the model (an older proxy, a test server)
+      // may not pass streams on. Ask again in one piece and stop streaming there.
+      const status = (err as { status?: number }).status;
+      if (sent || !(status === 400 || status === 415 || /chunks|event-stream|content-type/i.test(String((err as Error).message)))) throw err;
+      noStream.add(client);
+      res = await client.beta.messages.create(params as Parameters<typeof client.beta.messages.create>[0] & { stream?: false });
+    }
+  } else {
+    res = await client.beta.messages.create(params as Parameters<typeof client.beta.messages.create>[0] & { stream?: false });
+  }
   return { content: res.content as unknown as Anthropic.ContentBlock[], stopReason: res.stop_reason, model: res.model, ...usage(res.usage) };
 }
 

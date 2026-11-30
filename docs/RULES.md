@@ -271,6 +271,31 @@ Cloudflare).
 | `timeoutMs` | `800` | how long to wait before going on to the decision model |
 | `where` | | `"local"` or `"cloud"`; `"local"` when the address is localhost |
 
+## When the decision model isn't sure
+
+Kip Check hands an action on, one step at a time, and stops at the first
+clear answer:
+
+1. Code: fixed rules, data rules, and the recipient, record and detail
+   checks. Nothing after this can undo what code holds.
+2. The fast check (Sithu, where Kip can reach it), for what it is very sure of.
+3. The decision model (Claude Haiku by default).
+4. When that isn't sure, a stronger model once: Claude Sonnet by default when
+   Kip Check runs on Claude.
+5. You.
+
+Set this in `policy.router`:
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `escalateModel` | `claude-sonnet-5-5` on Claude | the stronger model for step 4; `""` uses your main model instead, as before |
+| `escalateMonthly` | `2000` | at most this many step-4 checks a month, then you decide; `0` = no limit |
+| `fastPauseMs` | `60000` | after the fast check fails, skip it this long instead of waiting on it each time |
+
+The monthly count is kept in memory, so a restart starts it again. On saved
+benchmark answers, step 4 took Kip Check from 90.5% to 93.9% right with no
+extra wrong allows, and it was needed on about 5% of checks.
+
 ## Kip's reviewer
 
 Kip Check's decision model answers one narrow question: did your words cover

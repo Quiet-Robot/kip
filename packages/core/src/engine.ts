@@ -301,6 +301,7 @@ export class Engine {
         ...(approvalId ? { approval: approvalId } : {}),
         ...(verdict.review ? { review: verdict.review } : {}),
         ...(verdict.fast ? { fast: verdict.fast } : {}),
+        ...(verdict.escalated ? { escalated: verdict.escalated } : {}),
       }, { runId: r.id, actor: "checker" });
       this.o.share?.checked({ approvalId, tool: call.name, risk: tool.risk, mode: r.mode, ownerText, args, verdict });
       if (verdict.decision === "allow") {

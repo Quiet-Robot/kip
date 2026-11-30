@@ -171,6 +171,11 @@ export class Models {
     return this.backends.get(`${route}:checker`)?.model ?? this.name(route);
   }
 
+  /** The provider id of this route's model ("anthropic", "openai", ...), or null when none is set up. */
+  provider(route: Route, role: Role = "worker") {
+    return this.backends.get(`${route}:${role}`)?.provider ?? null;
+  }
+
   /** Who runs this route's model, for people: "Claude", "xAI Grok", "Ollama"... */
   providerLabel(route: Route, role: Role = "worker") {
     return this.backends.get(`${route}:${role}`)?.label ?? "none";

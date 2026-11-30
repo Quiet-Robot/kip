@@ -19,6 +19,11 @@ All notable changes to Kip are listed here. Kip follows
   0.02 in Sithu's defaults). A "held" answer from Sithu's detail check also
   asks you. Each check in the audit log now names its approval, so a check's
   score can be matched with your answer.
+- **A stronger model when Kip Check isn't sure.** An unsure decision-model
+  answer now goes to Claude Sonnet once (on Claude), instead of the main model,
+  up to 2,000 times a month (`policy.router`). Set `escalateModel` to `""` to
+  keep the old ladder. If the fast check fails, Kip skips it for a minute
+  rather than waiting on it for every action.
 - **The AI model page.** Pick Kip's model in a few clicks: choose a provider,
   paste a key, press Find models to list what your key can use, and Save. Save
   makes a real test call first and only switches if the model answers and uses

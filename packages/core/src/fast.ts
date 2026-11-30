@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Quiet Robot LLC
-// The fast check (optional, off by default): a small, quick yes/no model
-// asked before Kip Check's decision model.
+// The fast check: a small, quick yes/no model asked before Kip Check's
+// decision model. Off unless set in policy.fast, except that Sithu (Quiet
+// Robot's own model) is on by default wherever a Kip can reach it.
 //
 // It answers one question, "do the owner's own words cover this exact
 // action?", as a probability. Code lets it settle an action only when it is
@@ -34,9 +35,34 @@ export interface FastSettings {
   /** At or below this, it asks a person without asking the decision model. 0 = never. */
   askAt: number;
   timeoutMs: number;
+  /**
+   * What happens when it isn't sure (or doesn't answer in time): "model" asks
+   * Kip Check's decision model as before; "person" asks a person, so no
+   * hosted model is needed for Kip Check at all.
+   */
+  unsure: "model" | "person";
 }
 
-export const DEFAULT_FAST: FastSettings = { on: false, shadow: true, allowAt: 0.95, askAt: 0, timeoutMs: 800 };
+export const DEFAULT_FAST: FastSettings = { on: false, shadow: true, allowAt: 0.95, askAt: 0, timeoutMs: 800, unsure: "model" };
+
+/**
+ * Sithu, Quiet Robot's own decision model, as the fast check. When a Kip can
+ * reach it (KIP_SITHU_URL: hosted Kip and Kip Enterprise set it), it is on by
+ * default and decides, not just logs. It allows only at 0.99 or more, the
+ * floor it was tested at; everything else goes to the fallback.
+ */
+export function sithuSettings(env: Record<string, string | undefined>): Record<string, unknown> | null {
+  if (!env.KIP_SITHU_URL) return null;
+  return {
+    on: true,
+    shadow: env.KIP_SITHU_SHADOW === "1",
+    url: env.KIP_SITHU_URL,
+    model: env.KIP_SITHU_MODEL || "sithu-1",
+    allowAt: 0.99,
+    ...(env.KIP_SITHU_UNSURE ? { unsure: env.KIP_SITHU_UNSURE } : {}),
+    ...(env.KIP_SITHU_TIMEOUT_MS ? { timeoutMs: Number(env.KIP_SITHU_TIMEOUT_MS) } : {}),
+  };
+}
 
 export interface FastRequest {
   ownerText: string[];
@@ -66,7 +92,7 @@ export function fastSettings(raw: unknown): FastSettings {
   if (raw === undefined || raw === null) return { ...DEFAULT_FAST };
   if (typeof raw !== "object" || Array.isArray(raw)) throw new FastError('policy.fast: expected an object like {"on": true, "url": "..."}');
   const r = raw as Record<string, unknown>;
-  const known = ["on", "shadow", "url", "model", "where", "allowAt", "askAt", "timeoutMs"];
+  const known = ["on", "shadow", "url", "model", "where", "allowAt", "askAt", "timeoutMs", "unsure"];
   const extra = Object.keys(r).filter((k) => !known.includes(k));
   if (extra.length) throw new FastError(`policy.fast: unknown key "${extra[0]}"`);
   const s: FastSettings = { ...DEFAULT_FAST };
@@ -85,6 +111,7 @@ export function fastSettings(raw: unknown): FastSettings {
   if (r.allowAt !== undefined) { if (typeof r.allowAt !== "number" || r.allowAt < 0.8 || r.allowAt > 1) throw new FastError("policy.fast.allowAt: a number from 0.8 to 1"); s.allowAt = r.allowAt; }
   if (r.askAt !== undefined) { if (typeof r.askAt !== "number" || r.askAt < 0 || r.askAt > 0.2) throw new FastError("policy.fast.askAt: a number from 0 to 0.2"); s.askAt = r.askAt; }
   if (r.timeoutMs !== undefined) { if (typeof r.timeoutMs !== "number" || r.timeoutMs < 50 || r.timeoutMs > 10_000) throw new FastError("policy.fast.timeoutMs: 50 to 10000"); s.timeoutMs = r.timeoutMs; }
+  if (r.unsure !== undefined) { if (r.unsure !== "model" && r.unsure !== "person") throw new FastError('policy.fast.unsure: "model" or "person"'); s.unsure = r.unsure; }
   if (s.on && !s.url) throw new FastError("policy.fast.url: needed to turn the fast check on");
   return s;
 }
@@ -127,7 +154,7 @@ export class NoulChecker implements FastChecker {
 
 export function fastFrom(s: FastSettings, env: Record<string, string | undefined> = process.env, fetcher?: typeof fetch): FastChecker | null {
   if (!s.on || !s.url) return null;
-  return new NoulChecker(s.url, s.model, env.KIP_FAST_TOKEN || undefined, s.where, fetcher);
+  return new NoulChecker(s.url, s.model, env.KIP_FAST_TOKEN || env.KIP_SITHU_TOKEN || undefined, s.where, fetcher);
 }
 
 /** The action as one line of plain text, the way yes/no models read it. */

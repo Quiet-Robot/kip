@@ -5,6 +5,15 @@ All notable changes to Kip are listed here. Kip follows
 
 ## Unreleased
 
+- **Kip needs an AI model, and asks for one first.** Without one, every page
+  leads to the AI model page until a model is picked, and `kip setup` asks
+  for the AI first and won't leave the key or model name for later.
+- **Sithu by default, where Kip can reach it.** When `KIP_SITHU_URL` is set
+  (hosted Kip and Kip Enterprise), Sithu, Quiet Robot's decision model, is
+  Kip Check's fast check: on and deciding, allowing only at 99% sure or more.
+  What it isn't sure of goes to the decision model, or to a person with
+  `KIP_SITHU_UNSURE=person` (`policy.fast.unsure`). `policy.fast` in
+  `kip.config.json` wins over the default.
 - **The AI model page.** Pick Kip's model in a few clicks: choose a provider,
   paste a key, press Find models to list what your key can use, and Save. Save
   makes a real test call first and only switches if the model answers and uses

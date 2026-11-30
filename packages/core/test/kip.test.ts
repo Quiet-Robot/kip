@@ -932,6 +932,54 @@ test("fast check: settles only what it is very sure of, shadow mode decides noth
   assert.equal(fastSettings(undefined).on, false, "off by default");
 });
 
+test("Sithu: on by default wherever Kip can reach it, deciding, and the fallback when it isn't sure can be a person", async () => {
+  const sithuSays = (p: number | "fail"): FastChecker => ({
+    name: "sithu-1", where: "cloud",
+    async score() { if (p === "fail") throw new Error("down"); return { p, model: "sithu-1", ms: 3 }; },
+  });
+  const script = (r: FakeRequest) => {
+    if (isChecker(r)) return [call("decide", { covered: true, quote: "send it to sara@acme.test", confidence: 0.97, reason: "Asked." })];
+    if (turnNo(r) === 0) return [call("send_email", { to: "sara@acme.test", subject: "Quote", body: "$445" })];
+    return [text("Done.")];
+  };
+  const run = async (fast: FastChecker, env: Record<string, string>, policy?: Record<string, unknown>) => {
+    const saved = { ...process.env };
+    Object.assign(process.env, env);
+    try {
+      const { fake, kip } = await makeKip(script, { fast, ...(policy ? { policy: policy as never } : {}) });
+      try {
+        const r0 = await kip.engine.start({ jobId: "ask", input: { request: "Write the quote and send it to sara@acme.test" }, wait: true });
+        const r = await waitFor(kip, r0.id, ["done", "failed", "waiting_approval"]);
+        const check = kip.audit.list({ runId: r.id }).find((e) => e.action === "check")!;
+        return { status: r.status, models: fake.checkerRequests().length, check: check.detail, settings: kip.checker.fastSettings };
+      } finally { await kip.close(); await fake.stop(); }
+    } finally { for (const k of Object.keys(env)) if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
+  };
+  const SITHU = { KIP_SITHU_URL: "https://sithu.example.test/v1/check" };
+
+  let out = await run(sithuSays(0.995), SITHU);
+  assert.deepEqual([out.settings.on, out.settings.shadow, out.settings.allowAt, out.settings.unsure], [true, false, 0.99, "model"], "on and deciding by default, at Sithu's 0.99 floor");
+  assert.deepEqual([out.status, out.models, out.check.checker], ["done", 0, "sithu-1"], "Sithu sure: no other model is asked");
+
+  out = await run(sithuSays(0.97), SITHU);
+  assert.deepEqual([out.status, out.models], ["done", 1], "below 0.99: the configured model decides");
+
+  out = await run(sithuSays(0.97), { ...SITHU, KIP_SITHU_UNSURE: "person" });
+  assert.deepEqual([out.status, out.models], ["waiting_approval", 0], "fallback set to a person: no model is asked, a person decides");
+  assert.match(String(out.check.reason), /sithu-1 wasn't sure/);
+
+  out = await run(sithuSays("fail"), { ...SITHU, KIP_SITHU_UNSURE: "person" });
+  assert.deepEqual([out.status, out.models], ["waiting_approval", 0], "no answer, fallback a person: a person decides");
+
+  out = await run(sithuSays(0.995), {});
+  assert.equal(out.settings.on, false, "no Sithu address: the fast check stays off");
+
+  out = await run(sithuSays(0.995), SITHU, { fast: { on: false } });
+  assert.equal(out.settings.on, false, "policy.fast in kip.config.json wins over the default");
+
+  assert.throws(() => fastSettings({ unsure: "maybe" }), /"model" or "person"/);
+});
+
 test("fast check: speaks the yes/no question format, including Cloudflare's wrapper", async () => {
   const seen: unknown[] = [];
   const reply = (body: unknown) => (async (_url: string | URL | Request, init?: RequestInit) => { seen.push(JSON.parse(String(init?.body))); return new Response(JSON.stringify(body)); }) as typeof fetch;

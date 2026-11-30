@@ -271,6 +271,13 @@ export function createServer(kip: Kip, opts: ServerOptions) {
   // ----- the AI model page (web/models.ts) -----
   modelRoutes(app, kip, render, who);
 
+  // Kip can't work without an AI model, so picking one comes first: until
+  // there is one, every page leads to the AI model page.
+  app.use("*", async (c, next) => {
+    if (kip.config.demo || kip.models.has("cloud") || kip.models.has("local")) return next();
+    return c.redirect("/settings/ai");
+  });
+
   // ----- home -----
   app.get("/", (c) => {
     const pending = pendingApprovals();
@@ -280,7 +287,6 @@ export function createServer(kip: Kip, opts: ServerOptions) {
     return render(c, "Home", "/", html`
       <h1>Hi ${who(c)}.</h1>
       <p class="lead">${n ? `${n} thing${n > 1 ? "s" : ""} waiting for your OK.` : "Nothing is waiting for you."}</p>
-      ${!kip.models.has("cloud") && !kip.models.has("local") ? html`<div class="card ask"><b>Kip has no AI model yet.</b> <a href="/settings/ai">Pick one on the AI model page</a>: Claude, Grok, OpenAI, Gemini, a model on this computer and more. It takes a minute.</div>` : ""}
       ${kip.config.demo === "live" ? html`<div class="card ask"><b>This is the demo, using Claude.</b> Kip is answering with your API key, from sample documents for ${business}. Emails it writes go to the Outbox and are never sent. Try "Ask Kip": ask about prices, hours or policies, or ask for a quote.</div>`
         : kip.config.demo ? html`<div class="card ask"><b>This is the scripted demo.</b> A simple script plays the part of the AI, so it only knows a few things: greetings, questions about the sample price sheet and policies, and quotes. Nothing leaves this computer. <b>To try the real thing,</b> add your Claude API key to the <span class="mono">.env</span> file in your Kip folder as <span class="mono">ANTHROPIC_API_KEY=...</span> and run the demo again.</div>` : ""}
       ${pending.map(approvalCard)}${drafts.map((o) => draftCard(o, "/"))}

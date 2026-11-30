@@ -203,7 +203,7 @@ turn it on:
 
 ```json
 "policy": {
-  "fast": { "on": true, "url": "https://your-model.example/v1/decide", "model": "my-model-1", "shadow": true }
+  "fast": { "on": true, "url": "https://your-model.example/v1/decide", "model": "my-model-1", "shadow": true, "unsure": "model" }
 }
 ```
 
@@ -223,6 +223,23 @@ replaced by placeholders like `[SSN_1]`, to the address in `url`. If that
 address is another company's service, that company receives those messages
 and actions. A fast check that runs elsewhere (`"cloud"`) is skipped for work
 whose data must stay on this machine.
+
+**When it isn't sure.** By default an action it isn't sure about goes on to
+Kip Check's decision model. Set `"unsure": "person"` to send it to a person
+instead; then Kip Check needs no hosted model at all. A timeout or error is
+treated the same way.
+
+### Sithu, Quiet Robot's decision model
+
+Sithu is Quiet Robot's own decision model, fine-tuned from an open model on
+our own data and trained for exactly this question. Its weights are private:
+it is planned for hosted Kip and Kip Enterprise, which give Kip its address.
+When Kip has that address (`KIP_SITHU_URL` in `.env`, with `KIP_SITHU_TOKEN`),
+Sithu is the fast check by default: on, deciding rather than watching, and
+letting an action through only when it is at least 99% sure. Anything less
+goes to the decision model, or to a person with `KIP_SITHU_UNSURE=person`.
+`KIP_SITHU_SHADOW=1` makes it watch only. A `policy.fast` in
+`kip.config.json` always wins over these defaults.
 
 Any server that answers the yes/no ("noul") question format works: a model
 you host yourself (best for privacy), Cloudflare's hosted Clef-flash, or

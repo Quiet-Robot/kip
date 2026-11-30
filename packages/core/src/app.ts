@@ -19,7 +19,7 @@ import { DecisionShare, shareFromEnv, type ShareConfig } from "./sharing.ts";
 import { builtinTools, indexFolder, type Mailer } from "./tools/builtin.ts";
 import type { Tool } from "./tools/types.ts";
 import { reviewerFrom, type Reviewer } from "./reviewer.ts";
-import { fastFrom, type FastChecker } from "./fast.ts";
+import { fastFrom, sithuSettings, type FastChecker } from "./fast.ts";
 
 export interface KipConfig {
   business: { name: string };
@@ -154,7 +154,9 @@ export async function createKip(config: KipConfig, opts: { jobs?: Job[]; extraTo
     const rows = all<{ email: string | null; phone: string | null }>(db, "select email, phone from contacts where verified = 1");
     return { emails: rows.flatMap((r) => (r.email ? [r.email] : [])), phones: rows.flatMap((r) => (r.phone ? [r.phone] : [])) };
   };
-  const checker = new Checker(models, rules, { ...DEFAULT_POLICY, ...(config.policy ?? {}) }, contacts);
+  // Sithu checks first wherever this Kip can reach it, unless policy.fast says otherwise.
+  const sithu = config.policy?.fast === undefined ? sithuSettings(process.env) : null;
+  const checker = new Checker(models, rules, { ...DEFAULT_POLICY, ...(config.policy ?? {}), ...(sithu ? { fast: sithu } : {}) }, contacts);
   const sandbox = opts.sandbox ?? sandboxFromEnv();
 
   const integrations: LoadedIntegration[] = [];
@@ -173,7 +175,7 @@ export async function createKip(config: KipConfig, opts: { jobs?: Job[]; extraTo
   checker.checkExamples(tools);
   checker.reviewer = checker.reviewerSettings.on ? (opts.reviewer ?? reviewerFrom(checker.reviewerSettings, models, process.env, opts.fetch)) : null;
   checker.fast = checker.fastSettings.on ? (opts.fast ?? fastFrom(checker.fastSettings, process.env, opts.fetch)) : null;
-  if (checker.fast) audit.log("fast.on", { fast: checker.fast.name, where: checker.fast.where, shadow: checker.fastSettings.shadow, allowAt: checker.fastSettings.allowAt, askAt: checker.fastSettings.askAt }, { actor: "system" });
+  if (checker.fast) audit.log("fast.on", { fast: checker.fast.name, where: checker.fast.where, shadow: checker.fastSettings.shadow, allowAt: checker.fastSettings.allowAt, askAt: checker.fastSettings.askAt, unsure: checker.fastSettings.unsure }, { actor: "system" });
   if (checker.reviewer) audit.log("reviewer.on", { reviewer: checker.reviewer.name, where: checker.reviewer.where, mayApprove: checker.reviewerSettings.mayApprove, mayDeny: checker.reviewerSettings.mayDeny }, { actor: "system" });
 
   // The documents folder is read at start, again within a few seconds of a

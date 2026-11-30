@@ -436,6 +436,11 @@ export class Checker {
       if ("p" in f && this.fastSettings.askAt > 0 && f.p <= this.fastSettings.askAt) {
         return { decision: "ask", layer: "checker", reason: "The owner's words don't seem to cover this (fast check, very sure).", confidence: 1 - f.p, checkerModel: f.model, covered: false, ms: f.ms, fast: f };
       }
+      // Not sure, or no answer in time: a person decides when the fast check is set to fall back to one.
+      if (this.fastSettings.unsure === "person") {
+        const why = "p" in f ? `${f.model} wasn't sure the owner's words cover this` : `${f.model} didn't answer in time`;
+        return { decision: "ask", layer: "checker", reason: `${why}, so a person decides.`, confidence: "p" in f ? f.p : 0, checkerModel: f.model, unsure: true, ms: f.ms, fast: f };
+      }
       return this.withFast(await this.checkWithModels(input), f, true);
     }
     const verdict = await this.checkWithModels(input);

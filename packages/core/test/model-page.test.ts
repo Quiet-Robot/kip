@@ -41,11 +41,15 @@ test("AI model page: provider, key, find models, save; the key is never shown ag
   try {
     const app = createServer(kip, { password: "correct horse" });
     const cookie = await signIn(app);
-    const home = await (await app.request("/", { headers: { cookie } })).text();
-    assert.match(home, /href="\/settings\/ai">Pick one on the AI model page/);
+    // With no AI model, Kip can't work: every page leads to the AI model page first.
+    for (const path of ["/", "/jobs/ask", "/activity"]) {
+      const r = await app.request(path, { headers: { cookie } });
+      assert.equal(r.status, 302, path);
+      assert.equal(r.headers.get("location"), "/settings/ai", path);
+    }
     const first = await (await app.request("/settings/ai", { headers: { cookie } })).text();
     assert.match(first, /Grok \(xAI\)/);
-    assert.match(first, /No AI model yet/);
+    assert.match(first, /Kip needs an AI model to work/);
 
     // Find models: the key goes up once and the list comes back, without the key.
     let res = await post(app, cookie, { do: "find", w_provider: "xai", w_base: grok.url, w_key: KEY, check_mode: "same" });
@@ -71,7 +75,9 @@ test("AI model page: provider, key, find models, save; the key is never shown ag
     const change = kip.audit.list({}).find((e) => e.action === "models.changed")!;
     assert.equal(change.actor, "person:Dana");
     assert.ok(!JSON.stringify(change.detail).includes(KEY));
-    pages.push(await (await app.request("/activity", { headers: { cookie } })).text());
+    const activity = await app.request("/activity", { headers: { cookie } });
+    assert.equal(activity.status, 200, "with a model, the other pages open again");
+    pages.push(await activity.text());
 
     // The page now shows a saved key only by its last four characters.
     page = await (await app.request("/settings/ai", { headers: { cookie } })).text(); pages.push(page);

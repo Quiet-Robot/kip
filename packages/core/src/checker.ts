@@ -39,8 +39,10 @@
 //    action, and the server checks the quote really is in what the owner said
 //    (the quote check). It can only say "allow" or "ask", never "block", and
 //    if it is unsure, wrong-shaped or down, the answer is "ask". On the cloud
-//    route it is a small fast model (Claude Haiku by default); an unsure answer
-//    goes to the main model once before a person is asked.
+//    route it is a small fast model (Claude Haiku by default, or whatever
+//    models.cloud.checker names: any provider); an unsure answer goes to the
+//    main model once before a person is asked. None of this trusts the model:
+//    a missing, wrong-shaped or unverifiable answer asks a person.
 //
 // 4. The reviewer (optional, off by default; see reviewer.ts). Actions the
 //    decision model held get a second, cheaper look with a risk assessment.
@@ -49,7 +51,7 @@
 //    person. It never sees what layers 1 to 2 held, so it can't approve money,
 //    private data, scheduled sends, new recipients or "always ask" actions.
 import type Anthropic from "@anthropic-ai/sdk";
-import type { Models, Route } from "./models.ts";
+import type { Models, Role, Route } from "./models.ts";
 import type { DataRules } from "./datarules.ts";
 import type { Risk, Tool } from "./tools/types.ts";
 import { RuleError } from "./logic.ts";
@@ -476,13 +478,13 @@ export class Checker {
     // The decider asks a small fast model first. An unsure answer goes up
     // the ladder once per step: on a local run to the cloud (only when this
     // run may use it), and from the small cloud model to the main one.
-    const ladder: [Route, string][] = [[input.route, this.models.deciderName(input.route)]];
-    if (input.route === "local" && input.cloudAllowed && this.models.has("cloud")) ladder.push(["cloud", this.models.deciderName("cloud")]);
-    if ((input.route === "cloud" || ladder.length > 1) && this.models.deciderName("cloud") !== this.models.name("cloud")) ladder.push(["cloud", this.models.name("cloud")]);
+    const ladder: [Route, Role][] = [[input.route, "checker"]];
+    if (input.route === "local" && input.cloudAllowed && this.models.has("cloud")) ladder.push(["cloud", "checker"]);
+    if ((input.route === "cloud" || ladder.length > 1) && !this.models.same(["cloud", "checker"], ["cloud", "worker"])) ladder.push(["cloud", "worker"]);
     let ms = 0;
     let verdict: Verdict | undefined;
-    for (const [route, model] of ladder) {
-      verdict = await this.askModel(route, input, model);
+    for (const [route, role] of ladder) {
+      verdict = await this.askModel(route, input, role);
       ms += verdict.ms ?? 0;
       if (verdict.decision === "allow" || !verdict.unsure) break;
     }
@@ -538,7 +540,7 @@ export class Checker {
     return { ...held, reason: `${held.reason}${note}`, ms, review: { ...review, ...(why ? { why } : {}) } };
   }
 
-  private async askModel(route: Route, input: CheckInput, model: string): Promise<Verdict> {
+  private async askModel(route: Route, input: CheckInput, role: Role): Promise<Verdict> {
     if (!this.models.has(route)) return { decision: "ask", layer: "checker", reason: "No checker model is available, so a person decides." };
     const owner = input.ownerText.map((t, i) => `<owner_message n="${i + 1}">\n${t}\n</owner_message>`).join("\n");
     const rules = [...this.policy.ownerRules, ...(input.mode === "background" ? ["This is scheduled or automatic work: only the standing instruction above counts as the owner's words."] : [])];
@@ -559,7 +561,7 @@ export class Checker {
         // The tools and this system prompt are the same on every check, so they are read from the cache.
         cache: "fixed",
         effort: this.models.config.cloud?.checkerEffort ?? "medium",
-        model,
+        role,
         decideTool: DECIDE_TOOL.name,
       });
       const ms = turn.ms;

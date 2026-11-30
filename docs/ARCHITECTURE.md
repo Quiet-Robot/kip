@@ -9,10 +9,10 @@ their own cloud account. Code it writes runs in Quiet Robot Sandboxes.
 
 ```
  owner (web app)  ─┐
- web form (hook)  ─┼─▶ Engine.start ─▶ data rules scan ─▶ route: cloud (Claude) or local model
+ web form (hook)  ─┼─▶ Engine.start ─▶ data rules scan ─▶ route: cloud model or local model
  schedule         ─┘        │                                   (redact private values for cloud)
                             ▼
-                 ┌──── model turn (Anthropic SDK; local = same API, other baseURL) ◀───────┐
+                 ┌──── model turn (Claude, or any OpenAI-compatible model) ◀────────────────┐
                  │          │ wants to use tools                                            │
                  │          ▼                                                               │
                  │   Kip Check, for each action                                             │
@@ -52,7 +52,8 @@ page as "log altered at entry N".
 | `calibration.ts` | Compares a model's stated confidence with how often it was right (buckets, calibration error, Brier score, safe threshold). Used by `npm run eval:decide`. |
 | `sharing.ts` | Optional, off by default: queues each Kip Check decision with what the person did, replaces personal data first, and sends batches to Quiet Robot's write-only collection address (`KIP_SHARE_URL`, `KIP_SHARE_TOKEN`; docs/SHARING.md). |
 | `datarules.ts` | Per-client private data rules: `keep_local`, `redact` or `block`, plus whether each kind may leave the business. Pattern based on purpose: predictable and testable. |
-| `models.ts` | Cloud (Claude, default `claude-haiku-5-5`; server-side fallbacks on for Sonnet and Opus) and local (any server that speaks the Anthropic Messages API: vLLM, Ollama, llama.cpp, LM Studio). |
+| `models.ts` | Two routes (cloud, local) and two roles (worker, Kip Check), each on any provider. Claude is the default (`claude-haiku-5-5`; server-side fallbacks on for Sonnet and Opus). The local route takes any server that speaks the Anthropic Messages API or the OpenAI Chat Completions API, and refuses a hosted provider. See [MODELS.md](MODELS.md). |
+| `providers.ts` | The OpenAI Chat Completions adapter (xAI Grok, OpenAI, Groq, OpenRouter, Gemini, Mistral, DeepSeek, Together, Ollama, vLLM, llama.cpp, LM Studio, any compatible server): translates Kip's conversation to and from that format, with forced tool calls for Kip Check and optional streaming. It decides nothing about safety; a wrong-shaped answer reaches Kip Check as "no clear answer". |
 | `sandbox.ts` | Runs code in Quiet Robot Sandboxes: one sandbox per step, no internet, destroyed after. `local-dev` runs code on the host and is off unless a developer turns it on. |
 | `tools/builtin.ts` | Documents search (SQLite full-text), contacts, email drafts and sending, code in a sandbox, notes. |
 | `integrations.ts` | Loads MCP servers from config, including the free plugins in `packages/plugins` (`"use"`). Each tool gets a risk level and a plain-language label. |

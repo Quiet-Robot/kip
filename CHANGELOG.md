@@ -5,6 +5,16 @@ All notable changes to Kip are listed here. Kip follows
 
 ## Unreleased
 
+- **Use any AI model.** Besides Claude, Kip now works with Grok (xAI), OpenAI,
+  Groq, OpenRouter, Google Gemini, Mistral, DeepSeek, Together AI, local
+  servers (Ollama, vLLM, llama.cpp, LM Studio) and anything else that speaks
+  the OpenAI Chat Completions API, with tool calling and optional streaming.
+  Set `provider` and `model` under `models` in `kip.config.json`, or
+  `KIP_MODEL_PROVIDER` and `KIP_MODEL` in `.env`; `kip setup` asks. Kip Check
+  can use its own provider (`checker`), so one model can do the work while
+  another checks it. Kip Check's rules and checks are the same on every
+  model, and any answer it can't verify asks a person. The local route won't
+  start pointed at a hosted provider. See [docs/MODELS.md](docs/MODELS.md).
 - **The detail check.** Kip Check now asks when a time, date or amount in an
   action isn't the one you gave: you said 10am and the booking is for 11:00,
   you said Friday and the date is a Saturday, you said $340 and the invoice

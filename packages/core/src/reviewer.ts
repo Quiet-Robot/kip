@@ -38,8 +38,9 @@
 //
 // The model is pluggable. Kip ships two kinds:
 //
-//   ClaudeReviewer  Claude Haiku by default, through the same forced, typed
-//                   tool call as Kip Check, on the cloud or the local route.
+//   ModelReviewer   Kip Check's own model (Claude Haiku by default, or any
+//                   provider models.*.checker names), through the same forced,
+//                   typed tool call, on the cloud or the local route.
 //   HttpReviewer    POSTs the request to any server that answers in the same
 //                   shape (docs/RULES.md), so a private decision model can
 //                   take over without changing Kip.
@@ -256,7 +257,8 @@ export function reviewPrompt(req: ReviewRequest): string {
   return `${owner}\n\n<business_rules>\n${rules.length ? rules.map((r) => `- ${r}`).join("\n") : "(none)"}\n</business_rules>\n\n<proposed_action>\n${JSON.stringify(action)}\n</proposed_action>\n\n<why_it_was_held>\n${req.heldBecause}\n</why_it_was_held>`;
 }
 
-export class ClaudeReviewer implements Reviewer {
+/** The reviewer on Kip Check's own model (any provider), or another model on that provider. */
+export class ModelReviewer implements Reviewer {
   readonly name: string;
   constructor(private models: Models, readonly where: Route = "cloud", private model?: string) {
     this.name = model ?? models.deciderName(where);
@@ -269,6 +271,7 @@ export class ClaudeReviewer implements Reviewer {
       maxTokens: 500,
       effort: "low",
       cache: "fixed",
+      role: "checker",
       model: this.name,
       decideTool: REVIEW_TOOL.name,
     }), signal);
@@ -276,6 +279,9 @@ export class ClaudeReviewer implements Reviewer {
     return parseReview(call?.input, turn.model, turn.ms);
   }
 }
+
+/** The old name, kept so plugins that import it still work. */
+export const ClaudeReviewer = ModelReviewer;
 
 // ---------- a reviewer server ----------
 
@@ -313,7 +319,7 @@ export class HttpReviewer implements Reviewer {
 export function reviewerFrom(s: ReviewerSettings, models: Models, env: Record<string, string | undefined> = process.env, fetcher?: typeof fetch): Reviewer | null {
   if (!s.on) return null;
   if (s.url) return new HttpReviewer(s.url, env.KIP_REVIEWER_TOKEN || undefined, s.where, fetcher);
-  return new ClaudeReviewer(models, s.route ?? "cloud", s.model);
+  return new ModelReviewer(models, s.route ?? "cloud", s.model);
 }
 
 function raceAbort<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {

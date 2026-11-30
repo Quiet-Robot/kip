@@ -11,7 +11,8 @@ import { all, now, one, openDb, run, type Db } from "./db.ts";
 import { Engine } from "./engine.ts";
 import { loadIntegration, type IntegrationConfig, type LoadedIntegration } from "./integrations.ts";
 import { askKip, type Job } from "./jobs.ts";
-import { Models, type ModelConfig } from "./models.ts";
+import { Models, type ModelConfig, type RouteConfig } from "./models.ts";
+import { backendReady, keyEnvName, ModelConfigError, providerId, type BackendConfig } from "./providers.ts";
 import { sandboxFromEnv, type SandboxRunner } from "./sandbox.ts";
 import { DecisionShare, shareFromEnv, type ShareConfig } from "./sharing.ts";
 import { builtinTools, indexFolder, type Mailer } from "./tools/builtin.ts";
@@ -69,10 +70,25 @@ export function loadConfig(path: string): KipConfig {
   const raw = JSON.parse(readFileSync(path, "utf8"));
   // Secrets come from the environment, never the config file.
   raw.models ??= {};
-  const hasKey = !!(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN || raw.models.cloud?.apiKey);
-  if (hasKey) raw.models.cloud ??= {};
-  else delete raw.models.cloud; // no key: don't pretend Claude is available
-  if (process.env.KIP_LOCAL_MODEL_URL) raw.models.local = { model: process.env.KIP_LOCAL_MODEL ?? "local", baseURL: process.env.KIP_LOCAL_MODEL_URL, ...(raw.models.local ?? {}) };
+  const env = process.env;
+  // Quick setup from .env alone: KIP_MODEL_PROVIDER=xai and KIP_MODEL=grok-4, say.
+  if (env.KIP_MODEL_PROVIDER || env.KIP_MODEL) {
+    raw.models.cloud = { ...(raw.models.cloud ?? {}), ...(env.KIP_MODEL_PROVIDER ? { provider: env.KIP_MODEL_PROVIDER } : {}), ...(env.KIP_MODEL ? { model: env.KIP_MODEL } : {}) };
+  }
+  const cloud = raw.models.cloud as RouteConfig | undefined;
+  if (providerId(cloud?.provider) === "anthropic") {
+    // Claude, the default: on when there is a key.
+    if (backendReady(cloud ?? {}, env)) raw.models.cloud ??= {};
+    else delete raw.models.cloud; // no key: don't pretend Claude is available
+  } else if (cloud && providerId(cloud.provider) && !backendReady(cloud, env)) {
+    delete raw.models.cloud; // no key for the chosen provider: the cloud is off until there is one
+  }
+  // Kip Check on its own provider needs its own key; without it every check would quietly ask a person.
+  const checker = raw.models.cloud?.checker as BackendConfig | undefined;
+  if (checker?.provider && providerId(checker.provider) !== providerId(raw.models.cloud?.provider) && !backendReady(checker, env)) {
+    throw new ModelConfigError(`models.cloud.checker uses ${checker.provider}, but ${keyEnvName(checker) ?? "its API key"} isn't set in .env. Add it, or remove "checker" to check with the main model's provider.`);
+  }
+  if (env.KIP_LOCAL_MODEL_URL) raw.models.local = { model: env.KIP_LOCAL_MODEL ?? "local", baseURL: env.KIP_LOCAL_MODEL_URL, ...(env.KIP_LOCAL_PROVIDER ? { provider: env.KIP_LOCAL_PROVIDER } : {}), ...(raw.models.local ?? {}) };
   return raw as KipConfig;
 }
 

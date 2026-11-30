@@ -26,7 +26,7 @@
 // takes; those always go through Kip Check.
 import type Anthropic from "@anthropic-ai/sdk";
 import { DataRules } from "./datarules.ts";
-import type { Models, Route } from "./models.ts";
+import type { Models, Role, Route } from "./models.ts";
 
 export interface Question {
   /** Yours, echoed back so you can match answers to questions. */
@@ -125,13 +125,13 @@ export class Decider {
     };
     const prompt = `<question>\n${clean(q.question)}\n</question>\n\n<allowed_answers>\n${q.answers.map((a) => `- ${clean(a)}`).join("\n")}\n</allowed_answers>\n\n<context>\n${context ? clean(context) : "(none)"}\n</context>`;
 
-    const ladder = [this.models.deciderName(route)];
-    if (this.models.name(route) !== ladder[0]) ladder.push(this.models.name(route));
+    const ladder: Role[] = ["checker"];
+    if (!this.models.same([route, "checker"], [route, "worker"])) ladder.push("worker");
     let out: Answer = { ...base, reason: "No answer." };
     let ms = 0;
-    for (const model of ladder) {
+    for (const role of ladder) {
       try {
-        const turn = await this.models.turn(route, { system: SYSTEM, messages: [{ role: "user", content: prompt }], tools: [tool], maxTokens: 400, effort: "low", model, decideTool: tool.name });
+        const turn = await this.models.turn(route, { system: SYSTEM, messages: [{ role: "user", content: prompt }], tools: [tool], maxTokens: 400, effort: "low", role, decideTool: tool.name });
         ms += turn.ms;
         const call = turn.content.find((b): b is Anthropic.ToolUseBlock => b.type === "tool_use" && b.name === tool.name);
         const d = (call?.input ?? {}) as { answer?: unknown; confidence?: unknown; reason?: unknown };

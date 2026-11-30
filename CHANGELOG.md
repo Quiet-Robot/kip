@@ -15,6 +15,11 @@ All notable changes to Kip are listed here. Kip follows
   another checks it. Kip Check's rules and checks are the same on every
   model, and any answer it can't verify asks a person. The local route won't
   start pointed at a hosted provider. See [docs/MODELS.md](docs/MODELS.md).
+- **The detail check.** Kip Check now asks when a time, date or amount in an
+  action isn't the one you gave: you said 10am and the booking is for 11:00,
+  you said Friday and the date is a Saturday, you said $340 and the invoice
+  says $430. Equal forms match (10am and 10:00, Dec 4 and 2026-12-04), and a
+  total built from your own numbers is fine. Code only; it can only ask.
 - **Kip Check reads lists and commands the careful way everywhere.** A rule
   on a list (several recipients, every line's price) now holds or refuses
   when **any one** item matches, and allows only when **every** item does,

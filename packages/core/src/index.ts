@@ -25,3 +25,4 @@ export { DecisionShare, Scrubber, shareFromEnv, type DecisionRecord, type ShareC
 export { all, one, run, now, newId, openDb, type Db } from "./db.ts";
 export { NoulChecker, fastFrom, fastSettings, actionText as fastActionText, FastError, DEFAULT_FAST, FAST_QUESTION, type FastChecker, type FastSettings, type FastAnswer, type FastRequest } from "./fast.ts";
 export { recordMismatch, nearMissNames, lookalikeFiles, wipedFields, editDistance } from "./records.ts";
+export { detailMismatch, ownerTimes, ownerDates, ownerAmounts } from "./details.ts";

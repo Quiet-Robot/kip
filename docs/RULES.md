@@ -78,6 +78,10 @@ always lands on the careful side:
    the record it acts on must be the one you named. A name a letter or two off
    yours ("Barker" when you wrote "Baker"), a file from a look-alike client's
    folder, or an edit that would clear fields you didn't mention all ask you.
+   So does a time, date or amount that isn't the one you gave: you said 10am
+   and the booking is for 11:00, you said $340 and the invoice says $430.
+   This check is silent when you gave no such detail, or when the amount is
+   worked out (a discount, tax, a rate).
 5. Your `allow` rules. One that is surely true allows without asking the model.
 6. The fast check, if you turned it on (below).
 7. The decision model (Claude Haiku by default, then the main model once if

@@ -1027,3 +1027,33 @@ test("several drafts from one run each show their own email, and all wait on Nee
     assert.match(run, /<span class="pill waiting_approval">needs your OK<\/span>/);
   } finally { await kip.close(); await fake.stop(); }
 });
+
+test("the run page says who decided each checked action: Sithu, the decision model, or Kip's rules", async () => {
+  const sithu = (p: number | "fail"): FastChecker => ({
+    name: "sithu-1", where: "cloud",
+    async score() { if (p === "fail") throw new Error("offline"); return { p, model: "sithu-1", ms: 4 }; },
+  });
+  const script = (r: FakeRequest) => {
+    if (isChecker(r)) return [call("decide", { covered: true, quote: "send it to sara@acme.test", confidence: 0.97, reason: "Asked." })];
+    if (turnNo(r) === 0) return [call("search_documents", { query: "rates" }), call("send_email", { to: "sara@acme.test", subject: "Quote", body: "$445" })];
+    return [text("Done.")];
+  };
+  const page = async (fast: FastChecker) => {
+    const { fake, kip } = await makeKip(script, { fast, policy: { ownerRules: [], fast: { on: true, shadow: false, url: "https://fast.example.test/v1" } } as never });
+    try {
+      const app = createServer(kip, { password: "correct horse" });
+      const ok = await app.request("/login", { method: "POST", body: new URLSearchParams({ name: "Dana", password: "correct horse" }) });
+      const cookie = ok.headers.get("set-cookie")!.split(";")[0];
+      const r = await kip.engine.start({ jobId: "ask", input: { request: "Write the quote and send it to sara@acme.test" }, wait: true });
+      return await (await app.request(`/runs/${r.id}`, { headers: { cookie } })).text();
+    } finally { await kip.close(); await fake.stop(); }
+  };
+  let html = await page(sithu(0.995));
+  assert.match(html, /Kip Check looked at 2 actions: 1 decided by Kip&#39;s rules, 1 decided by Sithu\./);
+  assert.match(html, /send_email<\/span> · allowed <span class="decider small">by Sithu<\/span>/);
+  html = await page(sithu(0.6));
+  assert.match(html, /send_email<\/span> · allowed <span class="decider small">by fake-model<\/span>/);
+  assert.match(html, /Sithu left it to fake-model/);
+  html = await page(sithu("fail"));
+  assert.match(html, /Sithu didn&#39;t answer, so fake-model decided/);
+});

@@ -116,6 +116,7 @@ pre{white-space:pre-wrap;word-break:break-word;background:var(--stone);padding:1
 .step{display:flex;gap:10px;padding:8px 0;border-bottom:1px dashed var(--line)}
 .step .dot{flex:none;width:10px;height:10px;border-radius:50%;margin-top:7px;background:var(--muted)}
 .step .dot.allow{background:var(--ok)} .step .dot.ask{background:var(--signal)} .step .dot.block{background:var(--bad)}
+.step .decider{display:inline-block;padding:0 7px;border:1px solid var(--line);border-radius:999px;color:var(--ink);white-space:nowrap}
 .result{white-space:pre-wrap}
 .empty{color:var(--muted);padding:12px 0}
 .skip{position:absolute;left:12px;top:-80px;z-index:9;background:var(--ink);color:var(--paper);padding:10px 16px;border-radius:8px;font-weight:600;text-decoration:none}

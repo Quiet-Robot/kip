@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Quiet Robot LLC
-// The fast check (optional, off by default): a small, quick yes/no model
-// asked before Kip Check's decision model.
+// The fast check: a small, quick yes/no model asked before Kip Check's
+// decision model. Off unless set in policy.fast, or in KIP_FAST_POLICY when
+// whoever runs this Kip sets its default there.
 //
 // It answers one question, "do the owner's own words cover this exact
 // action?", as a probability. Code lets it settle an action only when it is
@@ -12,7 +13,7 @@
 // decides nothing: that is how a new model earns trust on real traffic.
 //
 // Any server that speaks the yes/no ("noul") question format works, such as
-// a model you host yourself, Cloudflare's hosted Clef-flash, or TypeSafe's Jev.
+// a model you host yourself or a hosted one.
 // It sees what Kip Check's model sees: the owner's messages and the one
 // action, with private data replaced by placeholders.
 import type { Route } from "./models.ts";
@@ -34,9 +35,29 @@ export interface FastSettings {
   /** At or below this, it asks a person without asking the decision model. 0 = never. */
   askAt: number;
   timeoutMs: number;
+  /**
+   * What happens when it isn't sure (or doesn't answer in time): "model" asks
+   * Kip Check's decision model as before; "person" asks a person, so no
+   * hosted model is needed for Kip Check at all.
+   */
+  unsure: "model" | "person";
 }
 
-export const DEFAULT_FAST: FastSettings = { on: false, shadow: true, allowAt: 0.95, askAt: 0, timeoutMs: 800 };
+export const DEFAULT_FAST: FastSettings = { on: false, shadow: true, allowAt: 0.95, askAt: 0, timeoutMs: 800, unsure: "model" };
+
+/**
+ * The fast check's default from the environment: KIP_FAST_POLICY holds the
+ * same JSON as policy.fast. Whoever runs this Kip (a host, an installer) can
+ * set it there; a policy.fast in kip.config.json always wins over it.
+ */
+export function fastPolicyFromEnv(env: Record<string, string | undefined>): Record<string, unknown> | null {
+  const raw = env.KIP_FAST_POLICY;
+  if (!raw) return null;
+  let v: unknown;
+  try { v = JSON.parse(raw); } catch { throw new FastError("KIP_FAST_POLICY: not valid JSON"); }
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw new FastError('KIP_FAST_POLICY: expected an object like {"on": true, "url": "..."}');
+  return v as Record<string, unknown>;
+}
 
 export interface FastRequest {
   ownerText: string[];
@@ -44,7 +65,13 @@ export interface FastRequest {
   action: string;
 }
 
-export interface FastAnswer { p: number; model: string; ms: number }
+export interface FastAnswer {
+  p: number;
+  model: string;
+  ms: number;
+  /** The server's own detail check, if it has one: "held" when a time, date or amount in the action doesn't match the owner's words. */
+  detail?: "held" | "ok";
+}
 
 export interface FastChecker {
   readonly name: string;
@@ -66,7 +93,7 @@ export function fastSettings(raw: unknown): FastSettings {
   if (raw === undefined || raw === null) return { ...DEFAULT_FAST };
   if (typeof raw !== "object" || Array.isArray(raw)) throw new FastError('policy.fast: expected an object like {"on": true, "url": "..."}');
   const r = raw as Record<string, unknown>;
-  const known = ["on", "shadow", "url", "model", "where", "allowAt", "askAt", "timeoutMs"];
+  const known = ["on", "shadow", "url", "model", "where", "allowAt", "askAt", "timeoutMs", "unsure"];
   const extra = Object.keys(r).filter((k) => !known.includes(k));
   if (extra.length) throw new FastError(`policy.fast: unknown key "${extra[0]}"`);
   const s: FastSettings = { ...DEFAULT_FAST };
@@ -85,6 +112,7 @@ export function fastSettings(raw: unknown): FastSettings {
   if (r.allowAt !== undefined) { if (typeof r.allowAt !== "number" || r.allowAt < 0.8 || r.allowAt > 1) throw new FastError("policy.fast.allowAt: a number from 0.8 to 1"); s.allowAt = r.allowAt; }
   if (r.askAt !== undefined) { if (typeof r.askAt !== "number" || r.askAt < 0 || r.askAt > 0.2) throw new FastError("policy.fast.askAt: a number from 0 to 0.2"); s.askAt = r.askAt; }
   if (r.timeoutMs !== undefined) { if (typeof r.timeoutMs !== "number" || r.timeoutMs < 50 || r.timeoutMs > 10_000) throw new FastError("policy.fast.timeoutMs: 50 to 10000"); s.timeoutMs = r.timeoutMs; }
+  if (r.unsure !== undefined) { if (r.unsure !== "model" && r.unsure !== "person") throw new FastError('policy.fast.unsure: "model" or "person"'); s.unsure = r.unsure; }
   if (s.on && !s.url) throw new FastError("policy.fast.url: needed to turn the fast check on");
   return s;
 }
@@ -121,7 +149,10 @@ export class NoulChecker implements FastChecker {
     const p = Number(a.noul ?? a.probability ?? a.value);
     if (!Number.isFinite(p) || p < 0 || p > 1) throw new Error("the fast check server's answer had no probability");
     const model = typeof r.model === "string" && /^[A-Za-z0-9_.:@/-]{1,64}$/.test(r.model) ? r.model : this.name;
-    return { p, model, ms: Math.round(performance.now() - started) };
+    // A server may add its own detail check beside the answer. Anything but "ok" or "held" is ignored.
+    const d = (body as { detail_check?: unknown }).detail_check ?? (r as { detail_check?: unknown }).detail_check;
+    const detail = d === "held" || d === "ok" ? d : undefined;
+    return { p, model, ms: Math.round(performance.now() - started), ...(detail ? { detail } : {}) };
   }
 }
 

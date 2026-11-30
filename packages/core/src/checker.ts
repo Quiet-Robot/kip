@@ -60,6 +60,7 @@ import { commandsOf } from "./commands.ts";
 import { recordMismatch } from "./records.ts";
 import { detailMismatch } from "./details.ts";
 import { actionText, fastSettings, type FastChecker, type FastSettings } from "./fast.ts";
+import { DEFAULT_ESCALATE_MODEL, MonthlyCount, routerSettings, type RouterSettings } from "./router.ts";
 import { reviewerSettings, settle, type Review, type Reviewer, type ReviewerSettings, type ReviewRequest } from "./reviewer.ts";
 
 export interface Policy {
@@ -81,6 +82,8 @@ export interface Policy {
   reviewer?: Partial<ReviewerSettings>;
   /** A small, quick yes/no model asked before the decision model (see fast.ts). Off by default. */
   fast?: Partial<FastSettings>;
+  /** Which model answers when the decision model isn't sure, and how often (see router.ts). */
+  router?: Partial<RouterSettings>;
 }
 
 export class PolicyError extends Error {}
@@ -142,8 +145,10 @@ export interface Verdict {
   ms?: number;
   /** The decision model's own answer to "is this covered?", before the quote and threshold checks. */
   covered?: boolean;
+  /** The stronger model asked once because the decision model wasn't sure. */
+  escalated?: string;
   /** The fast check's answer, when it was asked (also in shadow mode, when it decided nothing). */
-  fast?: { p: number; model: string; ms: number; shadow: boolean } | { error: string; model: string; ms: number; shadow: boolean };
+  fast?: { p: number; model: string; ms: number; shadow: boolean; detail?: "held" | "ok" } | { error: string; model: string; ms: number; shadow: boolean };
   /** The reviewer's assessment, when it looked at this action. */
   review?: Pick<Review, "outcome" | "risk" | "authorization" | "confidence" | "model" | "ms" | "reason"> & {
     /** Why code held it anyway, when the model said approve or deny. */
@@ -265,11 +270,18 @@ export class Checker {
   public readonly fastSettings: FastSettings;
   /** The fast check, when policy.fast is on (set by createKip). */
   public fast: FastChecker | null = null;
+  /** policy.router, checked. */
+  public readonly routerSettings: RouterSettings;
+  /** Stronger-model checks this month. */
+  public readonly escalations = new MonthlyCount();
+  /** The fast check failed: it isn't asked again before this time (ms since 1970). */
+  private fastPausedUntil = 0;
   constructor(private models: Models, private rules: DataRules, policy: Policy = DEFAULT_POLICY, private contacts: ContactBook = () => ({ emails: [], phones: [] })) {
     // A rule with a mistake stops Kip at startup, rather than quietly never matching.
     policy = { ...validatePolicy(policy), logic: validateRules(policy.logic) };
     this.reviewerSettings = reviewerSettings(policy.reviewer);
     this.fastSettings = fastSettings(policy.fast);
+    this.routerSettings = routerSettings(policy.router);
     this.base = structuredClone(policy);
     this.policy = structuredClone(policy);
   }
@@ -430,11 +442,21 @@ export class Checker {
       // The fast check never sees the owner's written rules ("always ask before
       // emailing the bank"), so with any in place it can hold but not allow.
       const mayAllow = !this.policy.ownerRules.some((r) => r.trim());
+      // The fast check's own detail check found a time, date or amount that
+      // doesn't match the owner's words: that can only make Kip more careful.
+      if ("p" in f && f.detail === "held") {
+        return { decision: "ask", layer: "checker", reason: `A time, date or amount in this action doesn't match what the owner said (${f.model}'s detail check).`, confidence: f.p, checkerModel: f.model, covered: false, ms: f.ms, fast: f };
+      }
       if (mayAllow && "p" in f && f.p >= this.fastSettings.allowAt) {
         return { decision: "allow", layer: "checker", reason: "The owner's words cover this (fast check, very sure).", confidence: f.p, checkerModel: f.model, covered: true, ms: f.ms, fast: f };
       }
       if ("p" in f && this.fastSettings.askAt > 0 && f.p <= this.fastSettings.askAt) {
         return { decision: "ask", layer: "checker", reason: "The owner's words don't seem to cover this (fast check, very sure).", confidence: 1 - f.p, checkerModel: f.model, covered: false, ms: f.ms, fast: f };
+      }
+      // Not sure, or no answer in time: a person decides when the fast check is set to fall back to one.
+      if (this.fastSettings.unsure === "person") {
+        const why = "p" in f ? `${f.model} wasn't sure the owner's words cover this` : `${f.model} didn't answer in time`;
+        return { decision: "ask", layer: "checker", reason: `${why}, so a person decides.`, confidence: "p" in f ? f.p : 0, checkerModel: f.model, unsure: true, ms: f.ms, fast: f };
       }
       return this.withFast(await this.checkWithModels(input), f, true);
     }
@@ -445,6 +467,8 @@ export class Checker {
   /** Data that must stay on this machine never goes to a fast check elsewhere. */
   private fastAllowed(input: CheckInput) {
     if (!this.fast || !this.fastSettings.on) return false;
+    // It failed a moment ago: go straight on rather than wait on it again.
+    if (Date.now() < this.fastPausedUntil) return false;
     return !(this.fast.where === "cloud" && input.route === "local" && !input.cloudAllowed);
   }
 
@@ -462,6 +486,7 @@ export class Checker {
       ]);
       return { ...a, shadow };
     } catch (err) {
+      if (this.routerSettings.fastPauseMs > 0) this.fastPausedUntil = Date.now() + this.routerSettings.fastPauseMs;
       return { error: (err as Error).message.slice(0, 200), model: fast.name, ms: Math.round(performance.now() - started), shadow };
     } finally {
       clearTimeout(timer);
@@ -478,17 +503,26 @@ export class Checker {
     // The decider asks a small fast model first. An unsure answer goes up
     // the ladder once per step: on a local run to the cloud (only when this
     // run may use it), and from the small cloud model to the main one.
-    const ladder: [Route, Role][] = [[input.route, "checker"]];
+    // The last step is a stronger model when one is set (see router.ts),
+    // otherwise the worker model.
+    const ladder: [Route, Role, string?][] = [[input.route, "checker"]];
     if (input.route === "local" && input.cloudAllowed && this.models.has("cloud")) ladder.push(["cloud", "checker"]);
-    if ((input.route === "cloud" || ladder.length > 1) && !this.models.same(["cloud", "checker"], ["cloud", "worker"])) ladder.push(["cloud", "worker"]);
+    const cloudOk = input.route === "cloud" || ladder.length > 1;
+    const strong = this.escalateModel();
+    const budget = this.routerSettings.escalateMonthly;
+    if (cloudOk && strong) {
+      if (strong !== this.models.deciderName("cloud") && (budget === 0 || this.escalations.used() < budget)) ladder.push(["cloud", "checker", strong]);
+    } else if (cloudOk && !this.models.same(["cloud", "checker"], ["cloud", "worker"])) ladder.push(["cloud", "worker"]);
     let ms = 0;
     let verdict: Verdict | undefined;
-    for (const [route, role] of ladder) {
-      verdict = await this.askModel(route, input, role);
+    let escalated: string | undefined;
+    for (const [route, role, model] of ladder) {
+      if (model) { this.escalations.add(); escalated = model; }
+      verdict = await this.askModel(route, input, role, model);
       ms += verdict.ms ?? 0;
       if (verdict.decision === "allow" || !verdict.unsure) break;
     }
-    verdict = { ...verdict!, ms };
+    verdict = { ...verdict!, ms, ...(escalated ? { escalated } : {}) };
     if (verdict.decision === "ask" && this.reviewer && this.reviewerSettings.on) return this.review(input, verdict, this.reviewer);
     return verdict;
   }
@@ -540,7 +574,14 @@ export class Checker {
     return { ...held, reason: `${held.reason}${note}`, ms, review: { ...review, ...(why ? { why } : {}) } };
   }
 
-  private async askModel(route: Route, input: CheckInput, role: Role): Promise<Verdict> {
+  /** The stronger model for unsure checks: policy.router.escalateModel, else Sonnet when Kip Check runs on Anthropic's cloud. */
+  private escalateModel(): string | undefined {
+    const set = this.routerSettings.escalateModel;
+    if (set !== undefined) return set || undefined;
+    return this.models.provider("cloud", "checker") === "anthropic" ? DEFAULT_ESCALATE_MODEL : undefined;
+  }
+
+  private async askModel(route: Route, input: CheckInput, role: Role, model?: string): Promise<Verdict> {
     if (!this.models.has(route)) return { decision: "ask", layer: "checker", reason: "No checker model is available, so a person decides." };
     const owner = input.ownerText.map((t, i) => `<owner_message n="${i + 1}">\n${t}\n</owner_message>`).join("\n");
     const rules = [...this.policy.ownerRules, ...(input.mode === "background" ? ["This is scheduled or automatic work: only the standing instruction above counts as the owner's words."] : [])];
@@ -562,6 +603,7 @@ export class Checker {
         cache: "fixed",
         effort: this.models.config.cloud?.checkerEffort ?? "medium",
         role,
+        ...(model ? { model } : {}),
         decideTool: DECIDE_TOOL.name,
       });
       const ms = turn.ms;

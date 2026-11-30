@@ -250,6 +250,8 @@ test("Grok works, Claude Haiku checks: each role goes to its own provider, and a
   const kip = await createKip({
     business: { name: "Test Plumbing Co" },
     models: { cloud: { provider: "xai", baseURL: grok.url, apiKey: "x", model: "grok-4", checker: { provider: "anthropic", baseURL: claude.url, apiKey: "a", model: "claude-haiku-5-5" } } },
+    // No stronger model set (router.ts): the unsure check climbs to the worker model, as before.
+    policy: { ...DEFAULT_POLICY, router: { escalateModel: "" } },
   }, { dbPath: ":memory:" });
   try {
     assert.equal(kip.models.deciderName("cloud"), "claude-haiku-5-5");

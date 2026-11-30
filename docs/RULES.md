@@ -203,7 +203,7 @@ turn it on:
 
 ```json
 "policy": {
-  "fast": { "on": true, "url": "https://your-model.example/v1/decide", "model": "my-model-1", "shadow": true }
+  "fast": { "on": true, "url": "https://your-model.example/v1/decide", "model": "my-model-1", "shadow": true, "unsure": "model" }
 }
 ```
 
@@ -224,9 +224,18 @@ address is another company's service, that company receives those messages
 and actions. A fast check that runs elsewhere (`"cloud"`) is skipped for work
 whose data must stay on this machine.
 
+**When it isn't sure.** By default an action it isn't sure about goes on to
+Kip Check's decision model. Set `"unsure": "person"` to send it to a person
+instead; then Kip Check needs no hosted model at all. A timeout or error is
+treated the same way.
+
+**A default from the environment.** `KIP_FAST_POLICY` in `.env` can hold the
+same JSON as `policy.fast`, for example when whoever installs or hosts Kip
+sets the fast check for you. A `policy.fast` in `kip.config.json` always wins
+over it.
+
 Any server that answers the yes/no ("noul") question format works: a model
-you host yourself (best for privacy), Cloudflare's hosted Clef-flash, or
-TypeSafe's Jev. Kip sends:
+you host yourself (best for privacy) or a hosted one. Kip sends:
 
 ```json
 { "model": "my-model-1",
@@ -234,8 +243,10 @@ TypeSafe's Jev. Kip sends:
   "questions": { "covered": { "type": "noul", "instructions": "Do the owner's own messages clearly allow this exact action ...?" } } }
 ```
 
-and reads `answers.covered.noul`, the probability of yes (inside `result` for
-Cloudflare).
+and reads `answers.covered.noul`, the probability of yes (also inside
+`result`, for servers that wrap their answers). A server can add
+`"detail_check": "held"` when a time, date or amount in the action doesn't
+match the owner's words; Kip then asks you even if the score is high.
 
 | Setting | Default | |
 |---|---|---|
@@ -246,7 +257,33 @@ Cloudflare).
 | `allowAt` | `0.95` | how sure it must be to allow, 0.8 to 1 |
 | `askAt` | `0` | at or below this, ask you without the decision model; 0 = never, at most 0.2 |
 | `timeoutMs` | `800` | how long to wait before going on to the decision model |
+| `unsure` | `"model"` | who decides what it isn't sure of: `"model"` or `"person"` |
 | `where` | | `"local"` or `"cloud"`; `"local"` when the address is localhost |
+
+## When the decision model isn't sure
+
+Kip Check hands an action on, one step at a time, and stops at the first
+clear answer:
+
+1. Code: fixed rules, data rules, and the recipient, record and detail
+   checks. Nothing after this can undo what code holds.
+2. The fast check, if you set one, for what it is very sure of.
+3. The decision model (Claude Haiku by default).
+4. When that isn't sure, a stronger model once: Claude Sonnet by default when
+   Kip Check runs on Claude.
+5. You.
+
+Set this in `policy.router`:
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `escalateModel` | `claude-sonnet-5-5` on Claude | the stronger model for step 4; `""` uses your main model instead, as before |
+| `escalateMonthly` | `2000` | at most this many step-4 checks a month, then you decide; `0` = no limit |
+| `fastPauseMs` | `60000` | after the fast check fails, skip it this long instead of waiting on it each time |
+
+The monthly count is kept in memory, so a restart starts it again. Each
+check in the activity log names its approval, so a check can be matched with
+what you decided.
 
 ## Kip's reviewer
 

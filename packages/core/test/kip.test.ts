@@ -6,7 +6,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { all, Audit, Checker, DataRules, DEFAULT_POLICY, Models, builtinTools, addDocument, createKip, recipientsOf, ungrounded, createServer, gatewaySignature, openDb, quoteIsGenuine, run as exec, type Kip, type Job, defineTool, NoulChecker, fastSettings, fastPolicyFromEnv, type FastChecker, routerSettings } from "../src/index.ts";
+import { all, Audit, Checker, DataRules, DEFAULT_POLICY, Models, builtinTools, addDocument, createKip, recipientsOf, ungrounded, createServer, gatewaySignature, openDb, quoteIsGenuine, run as exec, type Kip, type Job, defineTool, NoulChecker, fastSettings, fastPolicyFromEnv, type FastChecker, routerSettings, type Mailer } from "../src/index.ts";
 import { LIVE_SCRIPT, LIVE_SCRIPT_HASH } from "../src/web/html.ts";
 import { FakeModel, call, text, isChecker, turnNo, lastUser, type FakeRequest } from "./fake-model.ts";
 
@@ -25,7 +25,7 @@ const docsDir = mkdtempSync(join(tmpdir(), "kip-docs-"));
 writeFileSync(join(docsDir, "rate-card.md"), "# Rate card 2026\nStandard service call: $185 per visit. After-hours surcharge: $75 flat. Minimum charge $300.\n");
 writeFileSync(join(docsDir, "policies.md"), "# Policies\nCancellations less than 24 hours before the appointment are charged 50%.\n");
 
-async function makeKip(script: (r: FakeRequest) => ReturnType<FakeModel["script"]>, opts: { local?: boolean; cloud?: boolean; jobs?: Job[]; policy?: Partial<typeof DEFAULT_POLICY>; fast?: FastChecker } = {}) {
+async function makeKip(script: (r: FakeRequest) => ReturnType<FakeModel["script"]>, opts: { local?: boolean; cloud?: boolean; jobs?: Job[]; policy?: Partial<typeof DEFAULT_POLICY>; fast?: FastChecker; mailer?: Mailer } = {}) {
   const fake = await new FakeModel(script).start();
   const kip = await createKip({
     business: { name: "Test Plumbing Co" },
@@ -36,7 +36,7 @@ async function makeKip(script: (r: FakeRequest) => ReturnType<FakeModel["script"
     },
     policy: opts.policy,
     webhooks: { ask: "test-hook-token-0123456789abcdef" },
-  }, { dbPath: ":memory:", jobs: opts.jobs, fast: opts.fast });
+  }, { dbPath: ":memory:", jobs: opts.jobs, fast: opts.fast, mailer: opts.mailer });
   return { fake, kip };
 }
 
@@ -375,7 +375,9 @@ test("a draft can be approved, with changes, right from the work page, and still
     assert.match(page, /Ready for your OK/);
     assert.match(page, /<dt>To<\/dt><dd>rkim@example.test<\/dd>/);
     assert.match(page, /<li><strong>Covered:<\/strong> yes<\/li>/);
-    assert.match(page, />Approve and send<\/button>/);
+    // No mail server here, so approving doesn't send.
+    assert.match(page, />Approve<\/button>/);
+    assert.doesNotMatch(page, /Approve and send/);
     assert.match(page, /Want changes\? Tell Kip/);
     // Approve with a changed subject: the change is what goes out.
     const sent = await app.request(`/outbox/${good.id}/send`, { method: "POST", headers: { cookie }, body: new URLSearchParams({ back: `/runs/${r0.id}`, subject: "Your toilet is covered" }) });
@@ -392,6 +394,40 @@ test("a draft can be approved, with changes, right from the work page, and still
     assert.equal((kip.db.prepare("select status from outbox where id = ?").get(leaky.id) as { status: string }).status, "draft");
     const after = await (await app.request(`/runs/${r0.id}`, { headers: { cookie } })).text();
     assert.match(after, /Approved\. No email account is connected here/);
+  } finally { await kip.close(); await fake.stop(); }
+});
+
+test("with a mail server, a draft's button says it sends, and approving sends it", async () => {
+  const sent: string[] = [];
+  const { fake, kip } = await makeKip((r) => {
+    if (isChecker(r)) return [call("decide", { covered: false, quote: "", confidence: 0.9, reason: "Only a draft was asked for." })];
+    return turnNo(r) === 0 ? [call("draft_email", { to: "rkim@example.test", subject: "Your toilet", body: "Hi Robert" })] : [text("Drafted.")];
+  }, { mailer: async (m) => { sent.push(m.to); } });
+  try {
+    const app = createServer(kip, { password: "correct horse" });
+    const ok = await app.request("/login", { method: "POST", body: new URLSearchParams({ name: "Dana", password: "correct horse" }) });
+    const cookie = ok.headers.get("set-cookie")!.split(";")[0];
+    const r0 = await kip.engine.start({ jobId: "ask", input: { request: "Draft a reply to rkim@example.test" }, wait: true });
+    const page = await (await app.request(`/runs/${r0.id}`, { headers: { cookie } })).text();
+    assert.match(page, />Approve and send<\/button>/);
+    const { id } = kip.db.prepare("select id from outbox").get() as { id: string };
+    await app.request(`/outbox/${id}/send`, { method: "POST", headers: { cookie }, body: new URLSearchParams({ back: `/runs/${r0.id}` }) });
+    assert.deepEqual(sent, ["rkim@example.test"]);
+  } finally { await kip.close(); await fake.stop(); }
+});
+
+test("Notes link a note's source only when it has one, and the nav marks the current page", async () => {
+  const { fake, kip } = await makeKip(() => [text("ok")]);
+  try {
+    const app = createServer(kip, { password: "correct horse" });
+    const ok = await app.request("/login", { method: "POST", body: new URLSearchParams({ name: "Dana", password: "correct horse" }) });
+    const cookie = ok.headers.get("set-cookie")!.split(";")[0];
+    const add = kip.db.prepare("insert into notes (id, text, source_run, source_quote, created_at) values (?,?,?,?,?)");
+    add.run("n1", "Closed Mondays", null, "added by the owner", "2026-11-30");
+    add.run("n2", "Open Sundays", "run_1", "we open Sundays now", "2026-11-30");
+    const page = await (await app.request("/notes", { headers: { cookie } })).text();
+    assert.deepEqual(page.match(/<a href="[^"]*">source<\/a>/g), ['<a href="/runs/run_1">source</a>']);
+    assert.deepEqual(page.match(/<a [^>]*aria-current[^>]*>/g), ['<a href="/notes" aria-current="page">']);
   } finally { await kip.close(); await fake.stop(); }
 });
 

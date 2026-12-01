@@ -5,6 +5,9 @@ All notable changes to Kip are listed here. Kip follows
 
 ## Unreleased
 
+- **Small fixes.** A draft's button says "Approve" when no email account is
+  connected, since approving it then doesn't send. A note links to its source
+  only when it has one. Screen readers announce the current page in the menu.
 - **Kip needs an AI model, and asks for one first.** Without one, every page
   leads to the AI model page until a model is picked, and `kip setup` asks
   for the AI first and won't leave the key or model name for later.

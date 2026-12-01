@@ -57,6 +57,8 @@ export interface Kip {
   decider: Decider;
   /** Sharing Kip Check decisions with Quiet Robot; null when off (the default). */
   share: DecisionShare | null;
+  /** Whether Kip sends approved email itself. If not, approved email waits in the Outbox for a person to send. */
+  sendsEmail: boolean;
   rules: DataRules;
   models: Models;
   integrations: LoadedIntegration[];
@@ -302,7 +304,7 @@ export async function createKip(config: KipConfig, opts: { jobs?: Job[]; extraTo
 
   engine.resumeAll();
   return {
-    config, db, audit, engine, checker, decider: new Decider(models, rules, checker.policy.threshold), share, rules, models, integrations, tick, setToolMode, modelSettings,
+    config, db, audit, engine, checker, decider: new Decider(models, rules, checker.policy.threshold), share, sendsEmail: Boolean(opts.mailer), rules, models, integrations, tick, setToolMode, modelSettings,
     async close() {
       clearTimeout(debounce);
       watcher?.close();

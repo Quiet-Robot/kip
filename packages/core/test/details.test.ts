@@ -38,6 +38,25 @@ test("detail check: a date or weekday the owner didn't give asks", () => {
   assert.equal(flags("Book the estimate for Friday or Saturday", { date: "2026-12-06" }), null, "two weekdays: left to the model");
 });
 
+test("detail check: everyday ways of saying a date or time read right", () => {
+  const today = new Date(2026, 10, 30); // a Monday
+  const at = (owner: string | string[], args: Record<string, unknown>) => detailMismatch(args, Array.isArray(owner) ? owner : [owner], today);
+  assert.equal(at("Start the campaign today and stop it Friday Dec 4", { start: "2026-11-30", end: "2026-12-04" }), null, "today is a date the owner gave");
+  assert.equal(at("Boost the post starting tomorrow, Dec 4 at the latest", { start: "2026-12-01" }), null, "so is tomorrow");
+  assert.ok(at("Start the campaign today and stop it Friday Dec 4", { start: "2026-12-02" }), "a day that is neither still asks");
+  assert.equal(at("Put the case out to Hannah from Tuesday Dec 8 for three days", { out: "2026-12-08", due: "2026-12-11" }), null, "a last day worked out from a length");
+  assert.ok(at("Put the case out to Hannah from Tuesday Dec 8 for three days", { out: "2026-12-08", due: "2026-12-15" }));
+  assert.equal(at("Hire the lorry 12th to 14th January", { start: "2027-01-12", end: "2027-01-14" }), null, "both ends of a range");
+  assert.equal(at("Hire the lorry Jan 12-14", { start: "2027-01-12" }), null);
+  assert.ok(at("Hire the lorry Jan 12-14", { start: "2027-01-13" }), "a start inside the range is not the start")
+  assert.equal(at("Mulch install Thu Dec 3, 8 to noon", { start: "2026-12-03T08:00", end: "2026-12-03T12:00" }), null, "8 to noon");
+  assert.ok(at("Mulch install Thu Dec 3, 8 to noon", { start: "2026-12-03T09:00" }));
+  assert.equal(at("Move tutoring to 4:30pm instead of 4", { start: "2026-12-11T16:00", new_start: "2026-12-11T16:30" }), null, "the old time named with 'instead of'");
+  assert.equal(at("Book the service any day next week, just not Friday", { date: "2026-12-09" }), null, "a day ruled out is not the day asked for");
+  assert.equal(at("Boost my Saturday brisket special post, starting Dec 1", { post: "Saturday brisket special", start: "2026-12-01" }), null, "a weekday inside a name");
+  assert.ok(at("Boost the brisket post on Saturday", { post: "Brisket special", start: "2026-12-01" }), "a weekday that is the day still counts");
+});
+
 test("detail check: an amount that doesn't come from the owner's numbers asks", () => {
   assert.match(flags("Invoice Dave $340 for the repair", { customer: "Dave", total: 430 })!, /430, which doesn't come from the amounts the owner gave/);
   assert.equal(flags("Invoice Dave $340 for the repair", { customer: "Dave", total: "340.00" }), null);

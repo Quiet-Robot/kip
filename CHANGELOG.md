@@ -20,6 +20,11 @@ All notable changes to Kip are listed here. Kip follows
   up to 2,000 times a month (`policy.router`). Set `escalateModel` to `""` to
   keep the old ladder. If the fast check fails, Kip skips it for a minute
   rather than waiting on it for every action.
+- **The detail check reads everyday dates and times.** "Today" and
+  "tomorrow" (by this machine's calendar), "8 to noon", "12th to 14th
+  January", "instead of 4", "for three days" from a start date, "just not
+  Friday", and a weekday inside a name ("the Saturday special") no longer hold
+  an action that matches what the owner said.
 - **The AI model page.** Pick Kip's model in a few clicks: choose a provider,
   paste a key, press Find models to list what your key can use, and Save. Save
   makes a real test call first and only switches if the model answers and uses

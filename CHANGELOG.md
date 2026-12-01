@@ -5,6 +5,12 @@ All notable changes to Kip are listed here. Kip follows
 
 ## Unreleased
 
+- **Reads and calculations are checked before they run.** They still need no
+  model, but the record and detail checks now look at them: a read of a
+  look-alike client's record, or of a date or amount you didn't give, asks
+  first. A calculation that uses a number you didn't give, or works out "10%
+  off" as 10% of the amount, asks too (`calc.ts`). Drafts are unchanged, and
+  tools in `policy.autoAllow` are left alone.
 - **Smarter money rules in the policy engine.** Payments still ask by default.
   Turn on `policy.money` to let small payments run on their own when every
   check passes: under your per-payment limit and daily and monthly caps, to a

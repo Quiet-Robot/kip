@@ -76,7 +76,8 @@ Steps 1 to 5 are Kip's policy engine: all code, no model.
 2. Your `block` and `ask` rules. A `block` that is surely true refuses even
    an action that would otherwise ask (like money).
 3. The rest of the fixed rules: money always asks, scheduled work may not send
-   without a person, and reading, drafting and math run on their own.
+   without a person, and reading, drafting and math run on their own once
+   step 4 agrees (drafting skips step 4: you see a draft before it is sent).
 4. The recipient and record checks: every email address, phone number and web
    address an action goes to must be named by you or be a saved contact, and
    the record it acts on must be the one you named. A name a letter or two off
@@ -85,7 +86,11 @@ Steps 1 to 5 are Kip's policy engine: all code, no model.
    So does a time, date or amount that isn't the one you gave: you said 10am
    and the booking is for 11:00, you said $340 and the invoice says $430.
    This check is silent when you gave no such detail, or when the amount is
-   worked out (a discount, tax, a rate).
+   worked out (a discount, tax, a rate). Reads and math go through this step
+   too: reading the 2024 contract when you asked for 2026, or the Marchesi
+   file when you wrote Marchetti, asks you. A calculation must use the numbers
+   you gave ($198 a night when you said $189 asks), and "10% off" worked out
+   as 10% of the amount asks. Tools in `policy.autoAllow` skip this step.
 5. Your `allow` rules. One that is surely true allows without asking the model.
 6. The fast check, if you turned it on (below).
 7. The decision model (Claude Haiku by default, then the main model once if

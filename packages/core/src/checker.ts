@@ -24,7 +24,10 @@
 //    asks when the action is aimed at a near-miss name, a look-alike client's
 //    file, or would clear fields the owner never mentioned, and the detail
 //    check (details.ts) when a time, date or amount in the action isn't one
-//    the owner gave. This layer can only ask, never allow.
+//    the owner gave. Reads and calculations, which fixed rules let run on
+//    their own, go through the record and detail checks too, and a
+//    calculation must use the owner's numbers (calc.ts). Drafts don't.
+//    This layer can only ask, never allow.
 //
 // 2b. The fast check (optional, off by default; see fast.ts). A small yes/no
 //    model that settles only what it is very sure of; shadow mode logs only.
@@ -59,6 +62,7 @@ import { allows, checkExamples, describeRule, guard, validateRules, type Facts, 
 import { commandsOf } from "./commands.ts";
 import { readMismatch, recordMismatch } from "./records.ts";
 import { detailMismatch } from "./details.ts";
+import { calcMismatch } from "./calc.ts";
 import { actionText, fastSettings, type FastChecker, type FastSettings } from "./fast.ts";
 import { DEFAULT_ESCALATE_MODEL, MonthlyCount, routerSettings, type RouterSettings } from "./router.ts";
 import { reviewerSettings, settle, type Review, type Reviewer, type ReviewerSettings, type ReviewRequest } from "./reviewer.ts";
@@ -426,13 +430,26 @@ export class Checker {
     if (held?.decision === "block") return held;
     if (fixed?.decision === "ask") return fixed;
     if (held) return held;
-    // A read of a different file than the one the owner named asks (see records.ts).
-    if (fixed?.decision === "allow" && input.tool.risk === "read" && !this.policy.autoAllow.includes(input.tool.spec.name)) {
-      const wrong = readMismatch(input.args, input.ownerText);
+    // Reads and calculations run on their own only when they match the owner's
+    // words: the file, record, date and amount they named (records.ts,
+    // details.ts) and, for a calculation, the numbers they gave (calc.ts).
+    // Code only, so this can add an ask but never allow. Drafts are left
+    // alone: the owner sees a draft before anything is sent.
+    if (fixed?.decision === "allow" && !this.policy.autoAllow.includes(input.tool.spec.name)) {
+      const wrong = this.readOrCalcMismatch(input);
       if (wrong) return { decision: "ask", layer: "grounding", reason: wrong };
     }
     if (fixed) return fixed; // read, draft or compute, or trusted by the owner
     return this.grounding(input) ?? this.logicAllow(input);
+  }
+
+  /** Layer 2 for reads and calculations: why this one doesn't match the owner's words, or null. */
+  private readOrCalcMismatch(input: CheckInput): string | null {
+    const risk = input.tool.risk;
+    if (risk !== "read" && risk !== "compute") return null;
+    if (!input.ownerText.some((t) => t.trim())) return null;
+    const own = risk === "read" ? readMismatch(input.args, input.ownerText) : calcMismatch(input.args, input.ownerText);
+    return own ?? recordMismatch(input.args, input.ownerText, input.tool.spec.name) ?? detailMismatch(input.args, input.ownerText);
   }
 
   async check(input: CheckInput): Promise<Verdict> {

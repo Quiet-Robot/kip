@@ -5,6 +5,12 @@ All notable changes to Kip are listed here. Kip follows
 
 ## Unreleased
 
+- **Reads and calculations are checked before they run.** They still need no
+  model, but the record and detail checks now look at them: a read of a
+  look-alike client's record, or of a date or amount you didn't give, asks
+  first. A calculation that uses a number you didn't give, or works out "10%
+  off" as 10% of the amount, asks too (`calc.ts`). Drafts are unchanged, and
+  tools in `policy.autoAllow` are left alone.
 - **Kip needs an AI model, and asks for one first.** Without one, every page
   leads to the AI model page until a model is picked, and `kip setup` asks
   for the AI first and won't leave the key or model name for later.

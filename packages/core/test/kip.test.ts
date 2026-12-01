@@ -856,15 +856,55 @@ test("approval cards: plain words for a spreadsheet change, and one column can b
     const r0 = await kip.engine.start({ jobId: "ask", input: { request: "Put Mei from Lakeside Cafe in Saturday's slot" }, wait: true });
     await waitFor(kip, r0.id);
     const page = await (await app.request("/approvals", { headers: { cookie } })).text();
-    assert.match(page, /Update Schedule this week for Lakeside Cafe \(Mei Tanaka\)\?/);
+    // No way to read the row here, so the card says these are only the new values.
+    assert.match(page, /Change row 11 of Schedule this week to Lakeside Cafe \(Mei Tanaka\)\?/);
+    assert.match(page, /Kip couldn&#39;t show what&#39;s in the row now/);
     assert.match(page, /<dt>Address<\/dt><dd>140 Main Street<\/dd>/);
     assert.doesNotMatch(page, /\{&quot;customer/, "no JSON");
-    assert.match(page, />Update it<\/button>/);
+    assert.match(page, />Make the change<\/button>/);
     const ap = kip.db.prepare("select id from approvals").get() as { id: string };
     const dec = await app.request(`/approvals/${ap.id}`, { method: "POST", headers: { cookie }, body: new URLSearchParams({ decision: "approve", "edit_values.job": "Kitchen floor drain backing up", "edit_values.nope": "x" }) });
     assert.equal(dec.status, 302);
     await waitFor(kip, r0.id, ["done"]);
     assert.deepEqual(saved, { file: "schedule-this-week.csv", row: 11, values: { customer: "Lakeside Cafe (Mei Tanaka)", address: "140 Main Street", job: "Kitchen floor drain backing up" } });
+  } finally { await kip.close(); await fake.stop(); }
+});
+
+test("approval cards: a spreadsheet change shows what is in the row now next to what it becomes", async () => {
+  const updateRow = defineTool({ risk: "change", spec: { name: "sheet__update_row", description: "", input_schema: { type: "object", properties: {} } }, describe: () => "Change row 6", run: async () => "Changed." });
+  let reads = 0;
+  const readSheet = defineTool({ risk: "read", spec: { name: "sheet__read_spreadsheet", description: "", input_schema: { type: "object", properties: {} } }, describe: () => "Read",
+    run: async (a) => { reads++; return a.start_row === 6 ? "schedule-this-week.csv: rows 2 to 11 hold data.\nRow 6: day: Wednesday | time: 1:00-3:00 | plumber: Jo | customer: (open)" : "Row 9: day: Friday | customer: Amy Cole"; } });
+  const fake = await new FakeModel((r) => {
+    if (isChecker(r)) return [call("decide", { covered: false, quote: "", confidence: 0.9, reason: "Only sorting was asked for." })];
+    const t = turnNo(r);
+    return t === 0 ? [call("sheet__update_row", { file: "schedule-this-week.csv", row: 6, values: { customer: "Robert Kim", address: "9 Willow Street" } })]
+      : t === 1 ? [call("sheet__update_row", { file: "schedule-this-week.csv", row: 9, values: { customer: "Lee Park" } })] : [text("Done.")];
+  }).start();
+  const kip = await createKip({ business: { name: "Test Plumbing Co" }, models: { cloud: { baseURL: fake.url, apiKey: "test", model: "claude-opus-5-5" } }, policy: { alwaysAsk: ["sheet__update_row"] } },
+    { dbPath: ":memory:", extraTools: [updateRow, readSheet] });
+  try {
+    const app = createServer(kip, { password: "correct horse" });
+    const ok = await app.request("/login", { method: "POST", body: new URLSearchParams({ name: "Dana", password: "correct horse" }) });
+    const cookie = ok.headers.get("set-cookie")!.split(";")[0];
+    const r0 = await kip.engine.start({ jobId: "ask", input: { request: "Sort the inbox" }, wait: true });
+    await waitFor(kip, r0.id);
+    let page = await (await app.request("/approvals", { headers: { cookie } })).text();
+    assert.match(page, /Put Robert Kim in the open slot \(Wednesday · 1:00-3:00 · Jo\) on Schedule this week\?/);
+    assert.match(page, /<th scope="row">Customer<\/th><td class="muted">open<\/td><td><b>Robert Kim<\/b><\/td>/);
+    assert.match(page, /<th scope="row">Address<\/th><td class="muted">empty<\/td>/);
+    assert.match(page, />Fill the slot<\/button>/);
+    await (await app.request("/approvals", { headers: { cookie } })).text();
+    assert.equal(reads, 1, "the row is read once per approval, not on every page load");
+    const ap = kip.db.prepare("select id from approvals").get() as { id: string };
+    await app.request(`/approvals/${ap.id}`, { method: "POST", headers: { cookie }, body: new URLSearchParams({ decision: "approve" }) });
+    for (let i = 0; i < 200 && !/Lee Park/.test(page); i++) {
+      await new Promise((res) => setTimeout(res, 25));
+      page = await (await app.request("/approvals", { headers: { cookie } })).text();
+    }
+    assert.match(page, /Change the Friday line on Schedule this week\?/);
+    assert.match(page, /One value already there will be replaced\./);
+    assert.match(page, /<td class="">Amy Cole<\/td><td><b>Lee Park<\/b><\/td>/);
   } finally { await kip.close(); await fake.stop(); }
 });
 

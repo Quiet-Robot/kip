@@ -45,9 +45,12 @@ const MARKDOWN_CSS = `
 .email-subject{font-weight:600}
 .email-body{padding:16px;font-size:15px;line-height:1.55;overflow-wrap:anywhere}
 .email-files{padding:0 16px 14px;display:flex;gap:8px;flex-wrap:wrap}.email-files .file{font-size:13px;border:1px solid var(--line);border-radius:8px;padding:3px 9px;background:var(--card)}
-.ask-kind{font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--signal)}
+.ask-kind{font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--signal-text)}
 .ask-q{font-size:21px;line-height:1.3;letter-spacing:-.01em;margin:4px 0 8px}
 .ask-why{margin:0 0 12px}.ask-why b{font-weight:600}
+table.changes{margin:0 0 12px;font-size:15px}table.changes th[scope=row]{color:var(--muted);font-weight:400;width:1%;white-space:nowrap;padding-right:16px}
+table.changes td{overflow-wrap:break-word}table.changes thead th{font-size:13px}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 dl.facts{margin:0 0 12px;display:grid;grid-template-columns:minmax(90px,max-content) 1fr;gap:6px 16px;font-size:15px}
 dl.facts dt{color:var(--muted)}dl.facts dd{margin:0;overflow-wrap:anywhere}
 .pre{white-space:pre-wrap}.kv{display:flex;flex-direction:column}ul.plain{margin:0;padding-left:18px}
@@ -64,29 +67,32 @@ dl.facts dt{color:var(--muted)}dl.facts dd{margin:0;overflow-wrap:anywhere}
 .sources ul{list-style:none;margin:8px 0 0;padding:0}.sources li{padding:6px 0;border-top:1px solid var(--line);font-size:14px;display:grid;grid-template-columns:80px 1fr;gap:10px;overflow-wrap:anywhere}
 .sources li:first-child{border-top:0}.sources .amt{font-variant-numeric:tabular-nums}
 .sources li.unsure{color:var(--bad)}.pill.check{color:var(--bad);margin-left:4px}
-.sources mark{background:color-mix(in srgb,var(--signal) 22%,transparent);color:inherit;border-radius:3px;padding:0 2px}
+.sources mark{background:color-mix(in srgb,var(--signal) 45%,transparent);color:inherit;border-radius:3px;padding:0 2px}
 `;
 
 const CSS = `
-:root{--paper:#EFEDE7;--card:#fbfaf7;--ink:#141517;--muted:#5E636B;--line:#DEDCD5;--stone:#E2DFD8;--signal:#FF5B2E;--on-signal:#141517;--ok:#17663f;--warn:#a15c00;--bad:#b3261e;--link:#1a56c4}
-@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--paper:#141517;--card:#1c1e21;--ink:#EFEDE7;--muted:#9aa0a8;--line:#30333a;--stone:#26282c;--ok:#5fd49a;--warn:#f0b35a;--bad:#ff8a80;--link:#8ab4ff}}
+/* Kip's colors (Quiet Robot family): Butter is a fill with Ink on it, never
+   text on Paper. Butter Text (#7A5C00) is the readable gold on light pages;
+   on dark pages Butter itself reads. The antenna dot is the family's green. */
+:root{--paper:#EFEDE7;--card:#fbfaf7;--ink:#141517;--muted:#5E636B;--line:#DEDCD5;--stone:#E2DFD8;--signal:#F4CF5D;--signal-hover:#EBC13C;--on-signal:#141517;--signal-text:#7A5C00;--signal-edge:#9A7600;--ok:#17663f;--warn:#8a4f00;--bad:#b3261e;--link:#1a56c4;--focus:#141517}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--paper:#141517;--card:#1c1e21;--ink:#EFEDE7;--muted:#a3a8b0;--line:#3a3d44;--stone:#26282c;--signal-hover:#F8DC86;--signal-text:#F4CF5D;--signal-edge:#F4CF5D;--ok:#5fd49a;--warn:#f0b35a;--bad:#ff8a80;--link:#8ab4ff;--focus:#F4CF5D}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 a{color:inherit}
 header.top{display:flex;align-items:center;gap:20px;padding:14px 20px;border-bottom:1px solid var(--line);flex-wrap:wrap}
 .brand{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:-.02em;font-size:20px;text-decoration:none}
-.brand svg{width:28px;height:28px}
+.brand svg{width:30px;height:30px;flex:none}
 nav{display:flex;gap:4px;flex-wrap:wrap}
 nav a{padding:6px 10px;border-radius:8px;text-decoration:none;color:var(--muted)}
 nav a.on,nav a:hover{background:var(--stone);color:var(--ink)}
-nav .count{background:var(--signal);color:var(--on-signal);border-radius:99px;padding:0 7px;font-size:12px;margin-left:4px}
+nav .count{background:var(--signal);color:var(--on-signal);border-radius:99px;padding:0 7px;font-size:12px;font-weight:700;margin-left:4px}
 main{max-width:980px;margin:0 auto;padding:24px 16px 64px}
 h1{font-size:28px;letter-spacing:-.02em;margin:8px 0 4px}
 h2{font-size:18px;margin:28px 0 10px}
 p.lead{color:var(--muted);margin:0 0 20px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin:10px 0}
 .card>h2:first-child{margin-top:2px}
-.card.ask{border-left:5px solid var(--signal)}
+.card.ask{border-left:5px solid var(--signal-edge)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
 .job{display:block;text-decoration:none;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
 .job:hover{border-color:var(--ink)}
@@ -96,16 +102,17 @@ p.lead{color:var(--muted);margin:0 0 20px}
 .small{font-size:13px}
 .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px}
 .pill{display:inline-block;padding:1px 9px;border-radius:99px;font-size:12px;border:1px solid var(--line);background:var(--stone)}
-.pill.running{color:var(--warn)} .pill.waiting_approval{background:var(--signal);color:var(--on-signal);border-color:var(--signal)}
+.pill.running{color:var(--warn)} .pill.waiting_approval{background:var(--signal);color:var(--on-signal);border-color:var(--signal-edge);font-weight:600}
 .pill.done{color:var(--ok)} .pill.failed,.pill.stopped{color:var(--bad)}
 .btn{display:inline-block;border:1px solid var(--ink);background:var(--ink);color:var(--paper);border-radius:10px;padding:8px 14px;font:inherit;cursor:pointer;text-decoration:none}
 .linkish{border:0;background:none;padding:0;font:inherit;color:inherit;text-decoration:underline;cursor:pointer}
 .btn.light{background:transparent;color:var(--ink)}
-.btn.go{background:var(--signal);border-color:var(--signal);color:var(--on-signal)}
+.btn.go{background:var(--signal);border-color:var(--signal-edge);color:var(--on-signal);font-weight:600}
+.btn.go:hover{background:var(--signal-hover)}.btn.light:hover{background:var(--stone)}.btn{min-height:44px;display:inline-flex;align-items:center;justify-content:center;gap:6px}
 form.inline{display:inline}
 input,textarea,select{font:inherit;width:100%;padding:9px 11px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
 textarea{min-height:110px}
-details.change{margin:10px 0}details.change summary{cursor:pointer;color:var(--signal)}details.change label{display:block;margin-top:8px;font-size:.9em}
+details.change{margin:10px 0}details.change summary{cursor:pointer;color:var(--signal-text);font-weight:600;min-height:24px}details.change label{display:block;margin-top:8px;font-size:.9em}
 label{display:block;font-weight:600;margin:14px 0 6px}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .row input{flex:1;min-width:160px}
@@ -115,20 +122,24 @@ th{color:var(--muted);font-weight:600}
 pre{white-space:pre-wrap;word-break:break-word;background:var(--stone);padding:10px 12px;border-radius:10px;font-size:13px;margin:6px 0}
 .step{display:flex;gap:10px;padding:8px 0;border-bottom:1px dashed var(--line)}
 .step .dot{flex:none;width:10px;height:10px;border-radius:50%;margin-top:7px;background:var(--muted)}
-.step .dot.allow{background:var(--ok)} .step .dot.ask{background:var(--signal)} .step .dot.block{background:var(--bad)}
+.step .dot.allow{background:var(--ok)} .step .dot.ask{background:var(--signal);box-shadow:0 0 0 1px var(--signal-edge)} .step .dot.block{background:var(--bad)}
 .result{white-space:pre-wrap}
 .empty{color:var(--muted);padding:12px 0}
 .skip{position:absolute;left:12px;top:-80px;z-index:9;background:var(--ink);color:var(--paper);padding:10px 16px;border-radius:8px;font-weight:600;text-decoration:none}
 .skip:focus{top:12px}
 main:focus{outline:none}
 .tbl{overflow-x:auto;max-width:100%}
-.tbl:focus-visible,.btn:focus-visible,a:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.tbl:focus-visible,.btn:focus-visible,a:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+@media (prefers-reduced-motion: no-preference){.btn{transition:background-color .15s ease}}
 .linkish{min-height:24px}
 .live{display:flex;gap:6px 12px;flex-wrap:wrap;align-items:center;background:var(--stone);border-radius:10px;padding:8px 12px;font-size:14px;margin:0 0 12px}
 .err{border-left:5px solid var(--bad)}
 ${MARKDOWN_CSS}`;
 
-const LOGO = raw(`<svg viewBox="0 0 32 32" aria-hidden="true"><line x1="16" y1="3" x2="16" y2="8" stroke="currentColor" stroke-width="2"/><circle cx="16" cy="3" r="2.4" fill="#FF5B2E"/><rect x="4" y="8" width="24" height="20" rx="7" fill="currentColor"/><path d="M10 18q2.5 2.5 5 0M17 18q2.5 2.5 5 0" stroke="var(--paper)" stroke-width="2" fill="none" stroke-linecap="round"/></svg>`);
+// Kip's mark (small-size version): Ink speech-bubble face on a Butter tile, family-green antenna dot.
+const MARK_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="16" fill="#F4CF5D"/><line x1="32" y1="10" x2="32" y2="16" stroke="#141517" stroke-width="3" stroke-linecap="round"/><circle cx="32" cy="9.5" r="3.6" fill="#1F6B4E"/><path d="M22 16h20a11 11 0 0 1 11 11v8a11 11 0 0 1-11 11H27l-8 7v-7.6A11 11 0 0 1 11 35v-8a11 11 0 0 1 11-11z" fill="#141517"/><path d="M21.5 31.5c1.4-2.8 5.6-2.8 7 0M35.5 31.5c1.4-2.8 5.6-2.8 7 0" fill="none" stroke="#EFEDE7" stroke-width="3" stroke-linecap="round"/><path d="M28.5 37.5c2 1.8 5 1.8 7 0" fill="none" stroke="#EFEDE7" stroke-width="2.6" stroke-linecap="round"/></svg>`;
+const LOGO = raw(MARK_SVG);
+const FAVICON = `data:image/svg+xml,${encodeURIComponent(MARK_SVG.replace(' aria-hidden="true"', ""))}`;
 
 /**
  * The one script Kip's pages run: on a run that is still going, it listens for
@@ -145,7 +156,7 @@ export function page(opts: { title: string; active?: string; user?: string; wait
     ["/contacts", "Contacts"], ["/notes", "Notes"], ["/rules", "Rules"], ["/settings/ai", "AI model"], ["/activity", "Activity"],
   ];
   return html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${opts.title} · Kip</title>${opts.refresh ? raw(opts.live ? `<noscript><meta http-equiv="refresh" content="${opts.refresh}"></noscript>` : `<meta http-equiv="refresh" content="${opts.refresh}">`) : ""}<style>${raw(CSS)}</style></head>
+<title>${opts.title} · Kip</title><link rel="icon" href="${FAVICON}"><meta name="theme-color" content="#F4CF5D">${opts.refresh ? raw(opts.live ? `<noscript><meta http-equiv="refresh" content="${opts.refresh}"></noscript>` : `<meta http-equiv="refresh" content="${opts.refresh}">`) : ""}<style>${raw(CSS)}</style></head>
 <body><a class="skip" href="#main">Skip to content</a><header class="top"><a class="brand" href="/">${LOGO} kip</a><span class="muted small">for ${opts.business}</span>
 ${opts.user ? html`<nav>${nav.map(([href, label]) => html`<a href="${href}" class="${opts.active === href ? "on" : ""}">${label}${href === "/approvals" && opts.waiting ? html`<span class="count">${opts.waiting}</span>` : ""}</a>`)}</nav>
 <span style="margin-left:auto" class="small muted">${opts.user} · <form method="post" action="/logout" style="display:inline"><button class="linkish">Sign out</button></form></span>` : ""}</header>

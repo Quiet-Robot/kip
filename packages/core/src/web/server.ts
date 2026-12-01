@@ -12,13 +12,13 @@ import type { Kip } from "../app.ts";
 import { all, one, run as exec, now } from "../db.ts";
 import type { LiveEvent, RunRow } from "../engine.ts";
 import { html, LIVE_SCRIPT_HASH, page, raw, type Html } from "./html.ts";
-import { editableFields, emailPreview, fileTitle, md, presentAction, type EmailView } from "./present.ts";
+import { editableFields, emailPreview, fileTitle, md, parseRowText, presentAction, type EmailView } from "./present.ts";
 import { draftContext, type DraftContext } from "./context.ts";
 import { modelRoutes } from "./models.ts";
 import { TOOL_MODES, type ToolMode } from "../checker.ts";
 import { describeRule } from "../logic.ts";
 import { DecideError, validateQuestion } from "../decide.ts";
-import { clip as clipText, type Risk } from "../tools/types.ts";
+import { clip as clipText, type Risk, type ToolContext } from "../tools/types.ts";
 
 const AUTO_KINDS: Risk[] = ["read", "draft", "compute"];
 const PLAIN_ACTIONS: Record<string, string> = {
@@ -279,7 +279,7 @@ export function createServer(kip: Kip, opts: ServerOptions) {
   });
 
   // ----- home -----
-  app.get("/", (c) => {
+  app.get("/", async (c) => {
     const pending = pendingApprovals();
     const drafts = draftsWaiting();
     const n = pending.length + drafts.length;
@@ -289,7 +289,7 @@ export function createServer(kip: Kip, opts: ServerOptions) {
       <p class="lead">${n ? `${n} thing${n > 1 ? "s" : ""} waiting for your OK.` : "Nothing is waiting for you."}</p>
       ${kip.config.demo === "live" ? html`<div class="card ask"><b>This is the demo, using Claude.</b> Kip is answering with your API key, from sample documents for ${business}. Emails it writes go to the Outbox and are never sent. Try "Ask Kip": ask about prices, hours or policies, or ask for a quote.</div>`
         : kip.config.demo ? html`<div class="card ask"><b>This is the scripted demo.</b> A simple script plays the part of the AI, so it only knows a few things: greetings, questions about the sample price sheet and policies, and quotes. Nothing leaves this computer. <b>To try the real thing,</b> add your Claude API key to the <span class="mono">.env</span> file in your Kip folder as <span class="mono">ANTHROPIC_API_KEY=...</span> and run the demo again.</div>` : ""}
-      ${pending.map(approvalCard)}${drafts.map((o) => draftCard(o, "/"))}
+      ${await approvalCards(pending)}${drafts.map((o) => draftCard(o, "/"))}
       <h2>What can Kip do for you?</h2>
       <div class="grid">${kip.engine.jobs.map((j) => html`<a class="job" href="/jobs/${j.id}"><b>${j.name}</b><span>${j.description}</span></a>`)}</div>
       <h2>Recent work</h2>${runTable(recent)}`, recent.some((r) => r.status === "running") ? 4 : undefined);
@@ -314,7 +314,7 @@ export function createServer(kip: Kip, opts: ServerOptions) {
 
   // ----- runs -----
   app.get("/runs", (c) => render(c, "Work", "/runs", html`<h1>Work</h1><p class="lead">Everything Kip has worked on.</p>${runTable(all<RunRow>(kip.db, "select * from runs order by created_at desc limit 100"))}`));
-  app.get("/runs/:id", (c) => {
+  app.get("/runs/:id", async (c) => {
     const r = kip.engine.getRun(c.req.param("id"));
     if (!r) return c.notFound();
     const events = kip.audit.list({ runId: r.id, limit: 500 }).reverse();
@@ -343,7 +343,7 @@ export function createServer(kip: Kip, opts: ServerOptions) {
           `started ${when(r.created_at)}`,
         ].filter(Boolean).join(" · ")}</p>
       ${live ? html`<div class="card" id="live-answer" hidden><b>Kip is writing</b><div class="result" data-text aria-live="polite"></div></div>` : ""}
-      ${approvals.filter((a) => a.status === "pending").map(approvalCard)}
+      ${await approvalCards(approvals.filter((a) => a.status === "pending"))}
       ${drafts.length ? html`<h2>${drafts.some((o) => o.status === "draft") ? "Ready for your OK" : "What Kip wrote"}</h2>${drafts.map((o) => draftCard(o, `/runs/${r.id}`))}` : ""}
       ${r.result ? html`<div class="card"><b>Kip's summary</b><div style="margin-top:6px">${md(r.result)}</div></div>` : ""}
       ${r.error ? html`<div class="card"><b>Why it stopped</b><p>${r.error}</p></div>` : ""}
@@ -405,12 +405,12 @@ export function createServer(kip: Kip, opts: ServerOptions) {
   app.post("/runs/:id/stop", (c) => { kip.engine.stop(c.req.param("id"), who(c)!); return c.redirect(`/runs/${c.req.param("id")}`); });
 
   // ----- approvals -----
-  app.get("/approvals", (c) => {
+  app.get("/approvals", async (c) => {
     const pending = pendingApprovals();
     const drafts = draftsWaiting();
     const past = all<ApprovalRow>(kip.db, "select * from approvals where status != 'pending' order by coalesce(decided_at, created_at) desc limit 50");
     return render(c, "Needs your OK", "/approvals", html`<h1>Needs your OK</h1><p class="lead">Kip pauses here before anything important. Nothing below has happened yet.</p>
-      ${pending.length || drafts.length ? html`${pending.map(approvalCard)}${drafts.map((o) => draftCard(o, "/approvals"))}` : html`<p class="empty">All clear.</p>`}
+      ${pending.length || drafts.length ? html`${await approvalCards(pending)}${drafts.map((o) => draftCard(o, "/approvals"))}` : html`<p class="empty">All clear.</p>`}
       <h2>Decided</h2>${past.length ? "" : html`<p class="empty">Nothing decided yet.</p>`}<table${past.length ? "" : " hidden"}><tr><th>When</th><th>What</th><th>Decision</th><th>By</th></tr>
       ${past.map((a) => html`<tr><td class="small">${(a.decided_at ?? a.created_at).slice(0, 16).replace("T", " ")}</td><td>${a.summary}</td><td>${a.status === "used" ? "approved" : a.status}</td><td>${a.decided_by ?? ""}</td></tr>`)}</table>`);
   });
@@ -552,25 +552,55 @@ export function createServer(kip: Kip, opts: ServerOptions) {
   function pendingApprovals() {
     return all<ApprovalRow>(kip.db, "select * from approvals where status = 'pending' order by created_at");
   }
-  function approvalCard(a: ApprovalRow) {
+  /**
+   * What is in a spreadsheet row right now, for an approval card that changes
+   * it, so the owner sees "now" next to "after". Read once per approval through
+   * the same integration's read_spreadsheet (read-only), with a short wait;
+   * when it can't be read the card says so instead.
+   */
+  const rowsBefore = new Map<string, Record<string, string> | null>();
+  async function rowBefore(a: ApprovalRow, args: Record<string, unknown>): Promise<Record<string, string> | undefined> {
+    const cut = a.tool.lastIndexOf("__");
+    if (cut < 0 || a.tool.slice(cut + 2) !== "update_row" || typeof args.row !== "number") return undefined;
+    if (!rowsBefore.has(a.id)) {
+      const reader = kip.engine.tools.find((t) => t.spec.name === `${a.tool.slice(0, cut)}__read_spreadsheet` && t.risk === "read");
+      let got: Record<string, string> | null = null;
+      if (reader) {
+        try {
+          const text = await Promise.race([
+            reader.run({ file: args.file, ...(args.sheet ? { sheet: args.sheet } : {}), start_row: args.row, max_rows: 1 }, {} as ToolContext),
+            new Promise<string>((_, no) => setTimeout(() => no(new Error("timed out")), 3000).unref()),
+          ]);
+          got = parseRowText(text, args.row);
+        } catch { got = null; }
+      }
+      if (rowsBefore.size > 500) rowsBefore.clear();
+      rowsBefore.set(a.id, got);
+    }
+    return rowsBefore.get(a.id) ?? undefined;
+  }
+  const approvalCards = (rows: ApprovalRow[]) => Promise.all(rows.map(approvalCard));
+  async function approvalCard(a: ApprovalRow) {
     const r = kip.engine.getRun(a.run_id);
     const args = JSON.parse(a.args) as Record<string, unknown>;
-    const v = presentAction(a.tool, args, a.summary, { from: fromLine() });
+    const v = presentAction(a.tool, args, a.summary, { from: fromLine(), before: await rowBefore(a, args) });
     const edits = editableFields(args);
-    return html`<div class="card ask"><div class="ask-kind">${v.kind} · needs your OK</div>
-      <div class="ask-q"><b>${v.question}</b></div>
+    return html`<div class="card ask" role="group" aria-labelledby="ask-${a.id}"><div class="ask-kind">Needs your OK · ${v.kind}</div>
+      <h2 class="ask-q" id="ask-${a.id}">${v.question}</h2>
       <p class="ask-why"><b>Why Kip is asking:</b> ${a.reason}</p>
       ${v.email ? replyWithContext(v.email, draftContext(kip.db, r, v.email)) : ""}
+      ${v.changes?.length ? html`<div class="tbl"><table class="changes"><caption class="sr-only">What changes</caption><thead><tr><th scope="col"></th><th scope="col">Now</th><th scope="col">After you say yes</th></tr></thead><tbody>
+        ${v.changes.map((ch) => html`<tr><th scope="row">${ch.label}</th><td class="${ch.empty ? "muted" : ""}">${ch.now}</td><td><b>${ch.after}</b></td></tr>`)}</tbody></table></div>` : ""}
       ${v.details.length ? html`<dl class="facts">${v.details.map(([k, val]) => html`<dt>${k}</dt><dd>${val}</dd>`)}</dl>` : ""}
       ${v.where ? html`<p class="small muted">${v.where}</p>` : ""}
       <form method="post" action="/approvals/${a.id}"><input type="hidden" name="back" value="/runs/${a.run_id}">
-        ${edits.length ? html`<details class="change"><summary>Change something first</summary>
+        ${edits.length ? html`<details class="change"><summary>Edit before you say yes</summary>
           ${edits.map((f) => html`<label>${f.label}</label>${f.long ? html`<textarea name="edit_${f.key}">${f.value}</textarea>` : html`<input name="edit_${f.key}" value="${f.value}">`}`)}
           <p class="small muted">${v.email ? "You can use **bold** and lines starting with - for bullets. " : ""}Your changes are used when you press “${v.yes}”.</p></details>` : ""}
         <div class="ask-actions"><button class="btn go" name="decision" value="approve">${v.yes}</button>
         <button class="btn light" name="decision" value="deny">${v.no}</button>
         <input name="note" placeholder="Anything to tell Kip? (optional)" aria-label="Note for Kip"></div></form>
-      <div class="small muted ask-for">For: <a href="/runs/${a.run_id}">${r?.title ?? a.run_id}</a></div></div>`;
+      <div class="small muted ask-for">Part of: <a href="/runs/${a.run_id}">${r?.title ?? a.run_id}</a></div></div>`;
   }
   /** One email Kip wrote, with what you can do with it next. */
   function draftCard(o: OutboxRow, back: string) {

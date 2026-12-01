@@ -8,6 +8,8 @@ asked. This page covers what you can add yourself:
 - **Logic rules**: if-then rules in `kip.config.json` that code works out
   exactly, before any AI is asked, including **command rules** for actions
   that run commands, and **examples** that test each rule when Kip starts.
+- **Money rules**: which payments may run without a person. Off by default,
+  so every payment asks until you turn them on.
 - **Kip's reviewer**: a second, cheaper AI that looks at what Kip Check's
   model wasn't sure about, so you're asked less often.
 - **Kip Decide**: the same decision engine, open to your own code through the
@@ -89,6 +91,10 @@ Steps 1 to 5 are Kip's policy engine: all code, no model.
 7. The decision model (Claude Haiku by default, then the main model once if
    it's unsure).
 8. Kip's reviewer, if you turned it on (below), then a person.
+
+With the money rules on, a payment they cover is settled between steps 4
+and 5: the money rules either let it through, naming the rule that did, or
+hold it for a person. See [Money rules](#money-rules).
 
 So an `allow` rule can skip the AI, but never the money rule, the private data
 rules, the background-send rule or the recipient check. When a person edits an
@@ -192,6 +198,95 @@ An example takes `tool`, and may give `args`, `risk`, `mode` (`"owner"` or
 `risk` when that action isn't installed. An example is read the same careful
 way as the rule, so an allow rule for `ls` can list `ls; rm x` under
 `notMatch`. The Rules page shows how many examples each rule has.
+
+## Money rules
+
+Out of the box, every payment waits for a person. The money rules let you say
+which payments may run on their own. They are part of the policy engine:
+plain code, worked out before any AI is asked. No model, Kip's own or any
+other, can turn a payment they hold into one that runs. A model can only add a
+reason to ask.
+
+```json
+"policy": {
+  "money": {
+    "on": true,
+    "currency": "USD",
+    "perPayment": 250,
+    "perDay": 1000,
+    "perMonth": 5000,
+    "tools": {
+      "billpay__pay_bill": { "amount": "amount", "payee": "vendor_id", "bank": ["account_number", "routing_number"] }
+    },
+    "knownPayees": [],
+    "trustedPriceSheets": [],
+    "usualAmountTolerance": 0.05,
+    "duplicateDays": 7,
+    "backgroundMayPay": false,
+    "modelCheck": true
+  }
+}
+```
+
+The numbers above are a starting point, not defaults: with `on` true, Kip
+won't start until `perPayment` is above 0, `perDay` is at least `perPayment`,
+`perMonth` is at least `perDay` and `tools` names at least one action.
+
+### When a payment runs on its own
+
+Only when every one of these holds:
+
+| Check | Passes when |
+|---|---|
+| Listed action | The action is in `tools`. Refunds or transfers you haven't listed always ask |
+| Per payment | The amount is at most `perPayment` |
+| Daily and monthly caps | Payments that ran on their own today and this month, plus this one, stay within `perDay` and `perMonth` (failed tries count too) |
+| Known payee | A person approved a payment to this exact payee before, or the payee is in `knownPayees` |
+| Same bank details | Any bank, account or card details in the payment match the last payment a person approved to that payee. This can't be turned off |
+| An amount with a source | You wrote this amount; or it matches an open bill a person entered on the Policy engine page; or a line of a trusted price sheet names the payee and this amount; or it is within `usualAmountTolerance` of each of the last three payments a person approved to this payee |
+| Not a repeat | No payment to this payee for this amount in the last `duplicateDays` days |
+| Currency | The payment is in `currency` |
+| Who started it | Someone asked in their own words. Scheduled and webhook work never pays on its own unless `backgroundMayPay` is true |
+
+Everything else asks you, with the reason on the approval card: a new payee,
+changed bank details, a name a letter off a payee you know, an amount Kip
+can't read, anything over a limit or cap. Your `block` and `ask` rules and the
+recipient, record and detail checks run first, so they still hold payments.
+Your `allow` rules never pay anything.
+
+Three things are on purpose:
+
+- **Only a person makes a payee known.** A payment that ran on its own never
+  does, so a chain of small automatic payments can't build trust in a bad
+  payee.
+- **Emails and documents never back an amount.** A planted invoice is how
+  payment fraud works. Only bills a person entered, price sheets you listed
+  and your own words count.
+- **The AI still looks once** (`modelCheck`, on by default). For a payment the
+  money rules allow, Kip Check's decision model is asked whether your words
+  cover it. If it says no, isn't sure, or doesn't answer, you're asked. It can
+  never let through anything the money rules held. The fast check and Kip's
+  reviewer never look at payments.
+
+### Telling Kip where the details are
+
+Each action in `tools` says which arguments hold the payment's details:
+`amount` and `payee` (required), `currency` (optional; without it the payment
+is taken to be in your `currency`), `bank` (a list) and `amountUnit`
+(`"minor"` when the amount is in cents, as Stripe uses). Use `"a.b"` for a
+nested argument. A listed action that isn't a money action stops Kip at
+startup; one Kip doesn't have (an integration that didn't connect) just asks.
+
+### What's logged
+
+Kip keeps its own payment history: payee, amount, currency, a fingerprint of
+the bank details (never the details themselves), who approved it (a person, or
+`policy` for the money rules) and the rule that let it through. Every payment
+that ran on its own writes a `money.paid` entry in Activity with that rule and
+what backed the amount (`money.ownerAmount`, `money.openBill`,
+`money.priceSheet` or `money.usualAmount`). The Policy engine page shows
+today's and this month's totals, the latest payments that ran on their own
+and your open bills.
 
 ## The fast check
 

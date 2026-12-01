@@ -355,6 +355,12 @@ export class Engine {
       this.o.share?.checked({ approvalId, tool: call.name, risk: tool.risk, mode: r.mode, ownerText, args, verdict });
       if (verdict.decision === "allow") {
         const { text, isError } = await this.execute(r, tool, realArgs, ownerText);
+        if (tool.risk === "money") {
+          const ok = !isError && !text.startsWith("Error from ");
+          this.o.checker.recordPayment({ tool, args: realArgs, runId: r.id, approvedBy: "policy", ok, verdict });
+          // Every payment that ran without a person says which rule let it through.
+          this.o.audit.log("money.paid", { tool: call.name, approved_by: "policy", rule: verdict.money?.rule, evidence: verdict.money?.evidence, reason: verdict.reason, ok, args_hash: hashArgs(realArgs) }, { runId: r.id, actor: "checker" });
+        }
         pending.push({ id: call.id, name: call.name, args, verdict, state: "done", result: text, isError });
       } else if (verdict.decision === "block") {
         pending.push({ id: call.id, name: call.name, args, verdict, state: "done", result: `Not allowed: ${verdict.reason}`, isError: true });
@@ -520,6 +526,11 @@ export class Engine {
       if (hashArgs(realArgs) !== a.args_hash) return { ok: false, message: "The action changed after it was shown; not run." };
       run(this.o.db, "update approvals set status='used' where id=?", a.id);
       const res = await this.execute(r, tool, finalArgs, JSON.parse(r.owner_text), by);
+      if (tool.risk === "money") {
+        const ok = !res.isError && !res.text.startsWith("Error from ");
+        this.o.checker.recordPayment({ tool, args: finalArgs, runId: r.id, approvedBy: `person:${by}`, ok });
+        this.o.audit.log("money.paid", { tool: tool.spec.name, approved_by: `person:${by}`, ok, args_hash: hashArgs(finalArgs) }, { runId: r.id, actor: `person:${by}` });
+      }
       const fields = Object.keys(changed).map((k) => k.slice(k.indexOf(".") + 1));
       const edited = fields.length ? `${by} changed the ${fields.join(" and ").replace(/_/g, " ")} before approving. ` : "";
       // On cloud runs the model never sees private values, including ones a person typed in.

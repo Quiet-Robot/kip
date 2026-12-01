@@ -27,3 +27,4 @@ export { NoulChecker, fastFrom, fastSettings, fastPolicyFromEnv, actionText as f
 export { recordMismatch, readMismatch, ownerFiles, nearMissNames, lookalikeFiles, wipedFields, editDistance } from "./records.ts";
 export { detailMismatch, ownerTimes, ownerDates, ownerAmounts } from "./details.ts";
 export { routerSettings, RouterError, MonthlyCount, DEFAULT_ROUTER, DEFAULT_ESCALATE_MODEL, type RouterSettings } from "./router.ts";
+export { decideMoney, moneySettings, paymentOf, payeeKey, periodStarts, PaymentHistory, MoneyError, DEFAULT_MONEY, type MoneySettings, type MoneyTool, type MoneyAnswer, type Payment, type PaymentRecord, type Bill } from "./money.ts";

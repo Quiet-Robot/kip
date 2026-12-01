@@ -5,6 +5,14 @@ All notable changes to Kip are listed here. Kip follows
 
 ## Unreleased
 
+- **Smarter money rules in the policy engine.** Payments still ask by default.
+  Turn on `policy.money` to let small payments run on their own when every
+  check passes: under your per-payment limit and daily and monthly caps, to a
+  payee a person has paid before, to the same bank details, at an amount you
+  wrote, an open bill a person entered, a trusted price sheet, or the usual
+  amount. New payees and changed bank details always ask, the decision model
+  can only add an ask, and every payment that ran on its own is logged with
+  the rule that allowed it. The Rules page is now called Policy engine.
 - **Kip needs an AI model, and asks for one first.** Without one, every page
   leads to the AI model page until a model is picked, and `kip setup` asks
   for the AI first and won't leave the key or model name for later.

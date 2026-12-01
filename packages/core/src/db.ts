@@ -97,6 +97,31 @@ create table if not exists tool_rules (
   changed_by text not null,
   changed_at text not null
 );
+create table if not exists payments (
+  id text primary key,
+  run_id text,
+  tool text not null,
+  payee_key text not null,           -- who was paid, compared exactly
+  amount real not null,
+  currency text not null,
+  bank text,                         -- a fingerprint of the bank details, never the details
+  approved_by text not null,         -- 'person:<name>' or 'policy' (ran on its own under the money rules)
+  rule text,                         -- the money rule that let it through, when it ran on its own
+  ok integer not null,               -- 1 when the payment action finished without an error
+  at text not null
+);
+create index if not exists payments_payee on payments(payee_key, at);
+create table if not exists bills (
+  id text primary key,
+  payee text not null,
+  payee_key text not null,
+  amount real not null,
+  currency text not null,
+  reference text not null default '',
+  status text not null,              -- open | paid | canceled
+  added_by text not null,            -- 'person:<name>': only a person enters a bill
+  created_at text not null
+);
 create virtual table if not exists docs using fts5(path unindexed, title, body, tokenize='porter unicode61');
 create table if not exists doc_files (
   path text primary key,             -- a file from the documents folder, as stored in docs.path

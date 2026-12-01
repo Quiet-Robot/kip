@@ -139,9 +139,9 @@ const LOGO = raw(`<svg viewBox="0 0 32 32" aria-hidden="true"><line x1="16" y1="
 export const LIVE_SCRIPT = `(()=>{const b=document.getElementById("live-answer");if(!b||!window.EventSource)return;const t=b.querySelector("[data-text]");const s=new EventSource(location.pathname.replace(/\\/$/,"")+"/events");s.addEventListener("text",e=>{b.hidden=false;t.textContent=JSON.parse(e.data).text});s.addEventListener("change",()=>{s.close();location.reload()})})();`;
 export const LIVE_SCRIPT_HASH = `sha256-${createHash("sha256").update(LIVE_SCRIPT).digest("base64")}`;
 
-export function page(opts: { title: string; active?: string; user?: string; waiting?: number; refresh?: number; live?: boolean; business: string }, body: Html) {
+export function page(opts: { title: string; active?: string; user?: string; waiting?: number; refresh?: number; live?: boolean; business: string; apprentice?: boolean }, body: Html) {
   const nav = [
-    ["/", "Home"], ["/approvals", "Needs your OK"], ["/runs", "Work"], ["/outbox", "Outbox"],
+    ["/", "Home"], ...(opts.apprentice ? [["/apprentice", "Apprentice"]] : []), ["/approvals", "Needs your OK"], ["/runs", "Work"], ["/outbox", "Outbox"],
     ["/contacts", "Contacts"], ["/notes", "Notes"], ["/rules", "Rules"], ["/settings/ai", "AI model"], ["/activity", "Activity"],
   ];
   return html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">

@@ -5,6 +5,14 @@ All notable changes to Kip are listed here. Kip follows
 
 ## Unreleased
 
+- **Apprentice mode.** With `"apprentice": true` in `kip.config.json` (or
+  `KIP_APPRENTICE=1`), Kip only looks things up and calculates. The policy
+  engine refuses everything else first, and Kip notes what it would have done.
+  The new Apprentice page asks you a few questions a day about those actions
+  and suggests a starter setup (action settings, payment rules, contacts,
+  memory, documents, plugins) that you approve item by item. See
+  docs/APPRENTICE.md.
+
 - **Kip needs an AI model, and asks for one first.** Without one, every page
   leads to the AI model page until a model is picked, and `kip setup` asks
   for the AI first and won't leave the key or model name for later.

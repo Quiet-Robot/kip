@@ -61,6 +61,7 @@ import { readMismatch, recordMismatch } from "./records.ts";
 import { detailMismatch } from "./details.ts";
 import { actionText, fastSettings, type FastChecker, type FastSettings } from "./fast.ts";
 import { DEFAULT_ESCALATE_MODEL, MonthlyCount, routerSettings, type RouterSettings } from "./router.ts";
+import type { Apprentice } from "./apprentice.ts";
 import { reviewerSettings, settle, type Review, type Reviewer, type ReviewerSettings, type ReviewRequest } from "./reviewer.ts";
 
 export interface Policy {
@@ -134,7 +135,7 @@ export interface CheckInput {
 
 export interface Verdict {
   decision: "allow" | "ask" | "block";
-  layer: "rules" | "logic" | "grounding" | "checker" | "reviewer";
+  layer: "apprentice" | "rules" | "logic" | "grounding" | "checker" | "reviewer";
   reason: string;
   quote?: string;
   confidence?: number;
@@ -149,6 +150,8 @@ export interface Verdict {
   escalated?: string;
   /** The fast check's answer, when it was asked (also in shadow mode, when it decided nothing). */
   fast?: { p: number; model: string; ms: number; shadow: boolean; detail?: "held" | "ok" } | { error: string; model: string; ms: number; shadow: boolean };
+  /** Apprentice mode refused this action: what Kip Check would have decided with apprentice mode off. */
+  wouldBe?: Verdict;
   /** The reviewer's assessment, when it looked at this action. */
   review?: Pick<Review, "outcome" | "risk" | "authorization" | "confidence" | "model" | "ms" | "reason"> & {
     /** Why code held it anyway, when the model said approve or deny. */
@@ -272,6 +275,8 @@ export class Checker {
   public fast: FastChecker | null = null;
   /** policy.router, checked. */
   public readonly routerSettings: RouterSettings;
+  /** Apprentice mode, when the owner turned it on (set by createKip; see apprentice.ts). */
+  public apprentice: Apprentice | null = null;
   /** Stronger-model checks this month. */
   public readonly escalations = new MonthlyCount();
   /** The fast check failed: it isn't asked again before this time (ms since 1970). */
@@ -323,10 +328,23 @@ export class Checker {
     return "decide";
   }
 
+  /**
+   * Apprentice mode, the first rule of all: while Kip only watches, anything
+   * but a read or a calculation is refused here, before the owner's allow
+   * rules, the auto-allow list, any model or any person. Nothing can lift it
+   * but turning apprentice mode off in kip.config.json.
+   */
+  apprenticeBlock(input: CheckInput): Verdict | null {
+    if (!this.apprentice?.refuses(input.tool.risk)) return null;
+    return { decision: "block", layer: "apprentice", reason: "Kip is in apprentice mode: it only looks things up for now. It noted what it would have done for the owner's daily review." };
+  }
+
   /** Layer 1 only. Returns a verdict, or null when the model checker must decide. */
-  fixedRules(input: CheckInput): Verdict | null {
+  fixedRules(input: CheckInput, watching = true): Verdict | null {
     const name = input.tool.spec.name;
     const risk = input.tool.risk;
+    const apprentice = watching ? this.apprenticeBlock(input) : null;
+    if (apprentice) return apprentice;
     if (this.policy.blocked.includes(name)) return { decision: "block", layer: "rules", reason: `This business has turned off "${name}".` };
 
     if (risk === "outside" || risk === "money") {
@@ -419,8 +437,8 @@ export class Checker {
   }
 
   /** Everything code decides, without a model: fixed rules, logic rules, grounding. null means ask the model. */
-  decideByCode(input: CheckInput): Verdict | null {
-    const fixed = this.fixedRules(input);
+  decideByCode(input: CheckInput, watching = true): Verdict | null {
+    const fixed = this.fixedRules(input, watching);
     if (fixed?.decision === "block") return fixed;
     const held = this.logicGuard(input);
     if (held?.decision === "block") return held;
@@ -436,7 +454,22 @@ export class Checker {
   }
 
   async check(input: CheckInput): Promise<Verdict> {
-    const decided = this.decideByCode(input);
+    const watched = this.apprenticeBlock(input);
+    if (watched) {
+      // Refused whatever happens next. What Kip Check would have decided is
+      // worked out on the side, for the owner's daily questions; with
+      // judge "code" no model is asked, so it costs nothing.
+      const wouldBe = this.apprentice!.settings.judge === "code"
+        ? this.decideByCode(input, false) ?? { decision: "ask" as const, layer: "checker" as const, reason: "Kip Check's decision model would have been asked (not asked in code-only apprentice mode).", unsure: true }
+        : await this.checkLive(input);
+      return { ...watched, wouldBe };
+    }
+    return this.checkLive(input);
+  }
+
+  /** Kip Check as it runs when apprentice mode is off. */
+  private async checkLive(input: CheckInput): Promise<Verdict> {
+    const decided = this.decideByCode(input, false);
     if (decided) return decided;
 
     // The fast check, when it's on: settles only what it is very sure of.

@@ -16,6 +16,7 @@ import { DataRules } from "./datarules.ts";
 import type { Models, Route } from "./models.ts";
 import type { SandboxRunner } from "./sandbox.ts";
 import type { DecisionShare } from "./sharing.ts";
+import type { Apprentice } from "./apprentice.ts";
 import { toolAllowed, type Job } from "./jobs.ts";
 import type { Tool } from "./tools/types.ts";
 
@@ -66,6 +67,8 @@ export interface EngineOptions {
   config?: Record<string, unknown>;
   /** Sharing Kip Check decisions with Quiet Robot, when the owner turned it on (sharing.ts). */
   share?: DecisionShare | null;
+  /** Apprentice mode, when on: Kip only looks things up and notes what it would have done (apprentice.ts). */
+  apprentice?: Apprentice | null;
   /** Called when something needs a person (new approval) or a run finishes. */
   onEvent?: (e: { type: "approval" | "done" | "failed"; runId: string; approvalId?: string }) => void;
 }
@@ -223,6 +226,7 @@ export class Engine {
       "- For a request that covers many things (every email in the inbox, every open invoice), first list them (list_documents with a folder, or the integration's list tool), then read and handle each one. Work in small steps: a few actions per step, and keep your thinking short. Don't stop until every item is handled.",
       "- Don't stop to say what you'll do next; do it. Your reply without a tool call is your last word on the job.",
       "- When you finish, reply with a short, plain summary for a busy owner: what you did, what's waiting for them, and anything you couldn't do. No jargon.",
+      this.o.apprentice?.on ? "- Kip is in apprentice mode while it learns this business: you can look things up and calculate, but every other action is refused and noted for the owner to review. That is expected. Don't retry a refused action or ask for it another way; carry on with the rest of the job, and in your summary say what you would have done." : "",
       r.mode === "background" ? "- This is scheduled or automatic work. Read and draft freely; anything that sends or changes records outside your standing instruction will wait for a person." : "",
       notes.length ? `\nThings the owner has told you to remember:\n${notes.map((n) => `- ${n.text}`).join("\n")}` : "",
       `\nThis job: ${job.name}.\n${job.instructions}`,
@@ -337,6 +341,7 @@ export class Engine {
         continue;
       }
       if (!tool || !verdict) {
+        if (tool === undefined && call !== truncated) this.o.apprentice?.recordMissing(call.name);
         pending.push({ id: call.id, name: call.name, args, verdict: { decision: "block", layer: "rules", reason: "No such tool for this job." }, state: "done", result: `There is no tool called ${call.name} for this job.`, isError: true });
         continue;
       }
@@ -352,8 +357,17 @@ export class Engine {
         ...(verdict.fast ? { fast: verdict.fast } : {}),
         ...(verdict.escalated ? { escalated: verdict.escalated } : {}),
       }, { runId: r.id, actor: "checker" });
+      if (verdict.layer === "apprentice") {
+        // Noted for the owner's daily questions, in this database only. Never shared.
+        this.o.apprentice?.record({ runId: r.id, job: r.job, tool, realArgs, wouldBe: verdict.wouldBe ?? { decision: "ask", layer: "checker", reason: "Not worked out." } });
+        const would = verdict.wouldBe?.decision === "allow" ? "would have done this on its own" : verdict.wouldBe?.decision === "block" ? "would have refused this" : "would have asked the owner about this";
+        pending.push({ id: call.id, name: call.name, args, verdict, state: "done", isError: true,
+          result: `Not done: Kip is in apprentice mode and only looks things up for now. Noted for the owner (Kip ${would}). Carry on with the rest of the job.` });
+        continue;
+      }
       this.o.share?.checked({ approvalId, tool: call.name, risk: tool.risk, mode: r.mode, ownerText, args, verdict });
       if (verdict.decision === "allow") {
+        if (this.o.apprentice?.on && tool.risk === "read") this.o.apprentice.recordRead(tool, realArgs);
         const { text, isError } = await this.execute(r, tool, realArgs, ownerText);
         pending.push({ id: call.id, name: call.name, args, verdict, state: "done", result: text, isError });
       } else if (verdict.decision === "block") {
@@ -479,6 +493,8 @@ export class Engine {
     if (!p) return { ok: false, message: "Approval not found in this run." };
     const job = this.job(r.job)!;
     const tool = this.toolsFor(job).find((t) => t.spec.name === a.tool);
+    // Held before apprentice mode was turned on: it can be declined, but not run, while Kip only watches.
+    if (approve && tool && this.o.apprentice?.refuses(tool.risk)) return { ok: false, message: "Kip is in apprentice mode, so nothing but lookups can run. Turn apprentice mode off to approve this." };
 
     // "Change it": only text fields the action already had, and only real changes.
     const shown = JSON.parse(a.args) as Record<string, unknown>;

@@ -97,6 +97,46 @@ create table if not exists tool_rules (
   changed_by text not null,
   changed_at text not null
 );
+create table if not exists apprentice_log (
+  id text primary key,               -- what Kip would have done with an action apprentice mode refused (apprentice.ts)
+  run_id text,
+  job text,
+  tool text not null,
+  source text not null,
+  risk text not null,
+  summary text not null,
+  args text not null,                -- JSON: the real arguments; this database only, never shared
+  recipients text not null default '[]',
+  would text not null,               -- allow | ask | block: Kip Check's verdict with apprentice mode off
+  would_layer text not null,
+  would_reason text not null,
+  would_quote text,
+  would_confidence real,
+  answer text,                       -- auto | ask | never: the owner's answer to the daily question
+  answered_by text,
+  answered_at text,
+  note text,
+  created_at text not null
+);
+create index if not exists apprentice_log_answer on apprentice_log(answer);
+create table if not exists apprentice_reads (
+  tool text not null,                -- what Kip looked at while it watched (or 'missing': an action it doesn't have)
+  target text not null,
+  source text not null,
+  count integer not null,
+  days text not null,
+  first_at text not null,
+  last_at text not null,
+  primary key (tool, target)
+);
+create table if not exists apprentice_recs (
+  id text primary key,               -- the owner's Approve or Dismiss on one item of the apprentice report
+  kind text not null,
+  title text not null,
+  status text not null,              -- approved | dismissed
+  decided_by text not null,
+  decided_at text not null
+);
 create virtual table if not exists docs using fts5(path unindexed, title, body, tokenize='porter unicode61');
 create table if not exists doc_files (
   path text primary key,             -- a file from the documents folder, as stored in docs.path

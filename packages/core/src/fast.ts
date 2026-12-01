@@ -17,6 +17,7 @@
 // It sees what Kip Check's model sees: the owner's messages and the one
 // action, with private data replaced by placeholders.
 import type { Route } from "./models.ts";
+import type { Risk } from "./tools/types.ts";
 
 export class FastError extends Error {}
 
@@ -32,6 +33,12 @@ export interface FastSettings {
   where?: Route;
   /** At or above this, it allows on its own. */
   allowAt: number;
+  /**
+   * A stricter or looser bar for some kinds of action, such as
+   * {"outside": 0.995}: a send that leaves the business can need more
+   * certainty than a change inside it. Kinds not listed use allowAt.
+   */
+  allowAtByRisk?: Partial<Record<Risk, number>>;
   /** At or below this, it asks a person without asking the decision model. 0 = never. */
   askAt: number;
   timeoutMs: number;
@@ -41,6 +48,13 @@ export interface FastSettings {
    * hosted model is needed for Kip Check at all.
    */
   unsure: "model" | "person";
+}
+
+const RISKS: Risk[] = ["read", "draft", "compute", "change", "outside", "money"];
+
+/** The bar an action of this kind must reach to be allowed by the fast check alone. */
+export function allowBar(s: FastSettings, risk: Risk): number {
+  return s.allowAtByRisk?.[risk] ?? s.allowAt;
 }
 
 export const DEFAULT_FAST: FastSettings = { on: false, shadow: true, allowAt: 0.95, askAt: 0, timeoutMs: 800, unsure: "model" };
@@ -93,7 +107,7 @@ export function fastSettings(raw: unknown): FastSettings {
   if (raw === undefined || raw === null) return { ...DEFAULT_FAST };
   if (typeof raw !== "object" || Array.isArray(raw)) throw new FastError('policy.fast: expected an object like {"on": true, "url": "..."}');
   const r = raw as Record<string, unknown>;
-  const known = ["on", "shadow", "url", "model", "where", "allowAt", "askAt", "timeoutMs", "unsure"];
+  const known = ["on", "shadow", "url", "model", "where", "allowAt", "allowAtByRisk", "askAt", "timeoutMs", "unsure"];
   const extra = Object.keys(r).filter((k) => !known.includes(k));
   if (extra.length) throw new FastError(`policy.fast: unknown key "${extra[0]}"`);
   const s: FastSettings = { ...DEFAULT_FAST };
@@ -110,6 +124,17 @@ export function fastSettings(raw: unknown): FastSettings {
   if (r.model !== undefined) { if (typeof r.model !== "string" || !/^[A-Za-z0-9_.:@/-]{1,100}$/.test(r.model)) throw new FastError("policy.fast.model: a model name"); s.model = r.model; }
   if (r.where !== undefined) { if (r.where !== "cloud" && r.where !== "local") throw new FastError('policy.fast.where: "cloud" or "local"'); s.where = r.where; }
   if (r.allowAt !== undefined) { if (typeof r.allowAt !== "number" || r.allowAt < 0.8 || r.allowAt > 1) throw new FastError("policy.fast.allowAt: a number from 0.8 to 1"); s.allowAt = r.allowAt; }
+  if (r.allowAtByRisk !== undefined) {
+    const m = r.allowAtByRisk;
+    if (!m || typeof m !== "object" || Array.isArray(m)) throw new FastError('policy.fast.allowAtByRisk: an object like {"outside": 0.995}');
+    const out: Partial<Record<Risk, number>> = {};
+    for (const [k, v] of Object.entries(m)) {
+      if (!RISKS.includes(k as Risk)) throw new FastError(`policy.fast.allowAtByRisk: unknown kind "${k}" (${RISKS.join(", ")})`);
+      if (typeof v !== "number" || v < 0.8 || v > 1) throw new FastError(`policy.fast.allowAtByRisk.${k}: a number from 0.8 to 1`);
+      out[k as Risk] = v;
+    }
+    s.allowAtByRisk = out;
+  }
   if (r.askAt !== undefined) { if (typeof r.askAt !== "number" || r.askAt < 0 || r.askAt > 0.2) throw new FastError("policy.fast.askAt: a number from 0 to 0.2"); s.askAt = r.askAt; }
   if (r.timeoutMs !== undefined) { if (typeof r.timeoutMs !== "number" || r.timeoutMs < 50 || r.timeoutMs > 10_000) throw new FastError("policy.fast.timeoutMs: 50 to 10000"); s.timeoutMs = r.timeoutMs; }
   if (r.unsure !== undefined) { if (r.unsure !== "model" && r.unsure !== "person") throw new FastError('policy.fast.unsure: "model" or "person"'); s.unsure = r.unsure; }

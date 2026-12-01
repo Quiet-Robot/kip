@@ -257,6 +257,7 @@ match the owner's words; Kip then asks you even if the score is high.
 | `url` | | the yes/no server; https, or http only for this machine |
 | `model` | | sent as `model` |
 | `allowAt` | `0.95` | how sure it must be to allow, 0.8 to 1 |
+| `allowAtByRisk` | | a different bar for some kinds of action, such as `{"outside": 0.995}`; kinds not listed use `allowAt` |
 | `askAt` | `0` | at or below this, ask you without the decision model; 0 = never, at most 0.2 |
 | `timeoutMs` | `800` | how long to wait before going on to the decision model |
 | `unsure` | `"model"` | who decides what it isn't sure of: `"model"` or `"person"` |

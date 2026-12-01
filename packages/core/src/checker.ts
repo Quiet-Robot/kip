@@ -59,7 +59,7 @@ import { allows, checkExamples, describeRule, guard, validateRules, type Facts, 
 import { commandsOf } from "./commands.ts";
 import { readMismatch, recordMismatch } from "./records.ts";
 import { detailMismatch } from "./details.ts";
-import { actionText, fastSettings, type FastChecker, type FastSettings } from "./fast.ts";
+import { actionText, allowBar, fastSettings, type FastChecker, type FastSettings } from "./fast.ts";
 import { DEFAULT_ESCALATE_MODEL, MonthlyCount, routerSettings, type RouterSettings } from "./router.ts";
 import { reviewerSettings, settle, type Review, type Reviewer, type ReviewerSettings, type ReviewRequest } from "./reviewer.ts";
 
@@ -452,7 +452,7 @@ export class Checker {
       if ("p" in f && f.detail === "held") {
         return { decision: "ask", layer: "checker", reason: `A time, date or amount in this action doesn't match what the owner said (${f.model}'s detail check).`, confidence: f.p, checkerModel: f.model, covered: false, ms: f.ms, fast: f };
       }
-      if (mayAllow && "p" in f && f.p >= this.fastSettings.allowAt) {
+      if (mayAllow && "p" in f && f.p >= allowBar(this.fastSettings, input.tool.risk)) {
         return { decision: "allow", layer: "checker", reason: "The owner's words cover this (fast check, very sure).", confidence: f.p, checkerModel: f.model, covered: true, ms: f.ms, fast: f };
       }
       if ("p" in f && this.fastSettings.askAt > 0 && f.p <= this.fastSettings.askAt) {

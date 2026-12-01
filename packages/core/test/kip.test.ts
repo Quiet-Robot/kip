@@ -992,6 +992,14 @@ test("fast check: a default from KIP_FAST_POLICY, deciding, and the fallback whe
   out = await run(modelSays(0.97), ENV);
   assert.deepEqual([out.status, out.models], ["done", 1], "below allowAt: the configured model decides");
 
+  const BY_RISK = { KIP_FAST_POLICY: JSON.stringify({ ...POLICY, allowAtByRisk: { outside: 0.999 } }) };
+  out = await run(modelSays(0.995), BY_RISK);
+  assert.deepEqual([out.status, out.models], ["done", 1], "a stricter bar for sends: 0.995 is not enough for an email, so the model decides");
+  out = await run(modelSays(0.9995), BY_RISK);
+  assert.deepEqual([out.status, out.models], ["done", 0], "over the stricter bar: the fast check settles it");
+  assert.throws(() => fastSettings({ allowAtByRisk: { outsde: 0.99 } }), /unknown kind "outsde"/);
+  assert.throws(() => fastSettings({ allowAtByRisk: { outside: 0.5 } }), /0.8 to 1/);
+
   out = await run(modelSays(0.01), ENV);
   assert.deepEqual([out.status, out.models], ["waiting_approval", 0], "very sure it wasn't asked for: a person decides, no other model is asked");
   assert.match(String(out.check.approval), /^ap/, "the check names its approval, so the score can be compared with the person's answer");

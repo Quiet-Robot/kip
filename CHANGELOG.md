@@ -20,6 +20,11 @@ All notable changes to Kip are listed here. Kip follows
   up to 2,000 times a month (`policy.router`). Set `escalateModel` to `""` to
   keep the old ladder. If the fast check fails, Kip skips it for a minute
   rather than waiting on it for every action.
+- **Reading the wrong file asks first.** Reads still run without a check,
+  except when the owner named a file or folder and Kip is about to read a
+  different one (another client's notes, the payroll sheet instead of the
+  schedule). Then a person is asked. Tools in `policy.autoAllow` are left
+  alone.
 - **The detail check reads everyday dates and times.** "Today" and
   "tomorrow" (by this machine's calendar), "8 to noon", "12th to 14th
   January", "instead of 4", "for three days" from a start date, "just not

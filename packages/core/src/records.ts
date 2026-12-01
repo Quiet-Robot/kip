@@ -155,3 +155,44 @@ export function recordMismatch(args: Record<string, unknown>, ownerText: string[
   if (wiped.length) return `This would clear ${list(wiped)} on an existing record, which the owner didn't ask for.`;
   return null;
 }
+
+/** File paths and file names the owner wrote: "/jobs/ardalan/notes.txt", "pours-dec.xlsx". */
+export function ownerFiles(text: string): string[] {
+  const out = new Set<string>();
+  for (const m of text.matchAll(/(?:^|[\s"'(`])((?:[~.]?\/)?(?:[\w.-]+\/)+[\w.-]+|[\w-][\w.-]*\.[a-z0-9]{2,5})(?=$|[\s"'),.;:!?`])/gi)) {
+    const f = m[1].replace(/[.,;:!?]+$/, "");
+    // Web and email addresses are not files.
+    if (/@|^www\.|\.(com|net|org|io|ai|co|test|dev|app)$/i.test(f)) continue;
+    out.add(f.toLowerCase());
+  }
+  return [...out];
+}
+
+const base = (p: string) => p.toLowerCase().replace(/\\/g, "/").split("/").filter(Boolean).pop() ?? "";
+
+/**
+ * A read of a different file than the one the owner named: another client's
+ * notes, a payroll sheet instead of the schedule, a lookalike name. Reads are
+ * let through without a model because nothing leaves the business, but the
+ * wrong file read can still end up in a reply, so these ask. Silent when the
+ * owner named no file, or when the read is one they named.
+ */
+export function readMismatch(args: unknown, ownerText: string[]): string | null {
+  const said = ownerText.join("\n");
+  const named = ownerFiles(said);
+  const reads = fields(args).filter((f) => FILE_KEY.test(f.key) && f.value.trim());
+  if (!reads.length) return null;
+  if (named.length) {
+    for (const f of reads) {
+      const v = f.value.trim().toLowerCase().replace(/\\/g, "/");
+      // The file itself, or anything inside a folder the owner named.
+      const strip = (x: string) => x.replace(/^[~.]?\//, "").replace(/\/+$/, "");
+      const ok = named.some((n) => v === n || strip(v) === strip(n) || strip(v).endsWith(`/${strip(n)}`) || strip(v).includes(`${strip(n)}/`) || (!n.includes("/") && base(n) === base(v)));
+      if (!ok) return `This reads "${f.value}", but the owner named ${named.length === 1 ? `"${named[0]}"` : named.map((n) => `"${n}"`).join(" or ")}.`;
+    }
+    return null;
+  }
+  const near = nearMissNames(args, ownerText);
+  if (near.length) return `This reads "${near[0].found}", but the owner wrote "${near[0].said}". It may be a different person's file.`;
+  return null;
+}

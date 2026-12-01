@@ -160,7 +160,7 @@ defaults to the worker's model unless you name another.
 Kip Check doesn't trust the model. These hold on every provider, and the test
 suite checks them on several (`packages/core/test/providers.test.ts`):
 
-* **Fixed rules come first, in code.** Money always asks. Private data never
+* **The policy engine comes first, in code.** Money always asks. Private data never
   leaves through an outside tool. Your own if-then rules refuse and hold before
   any model is asked.
 * **A new recipient always asks.** Every email address and phone number an

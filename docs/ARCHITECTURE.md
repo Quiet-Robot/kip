@@ -16,13 +16,13 @@ their own cloud account. Code it writes runs in Quiet Robot Sandboxes.
                  │          │ wants to use tools                                            │
                  │          ▼                                                               │
                  │   Kip Check, for each action                                             │
-                 │     1. fixed rules (code): risk level, data may not leave, money asks,    │
+                 │     1. policy engine (code): risk level, data may not leave, money asks,  │
                  │        background may not send, blocked tools                             │
-                 │     2. grounding (code): every recipient named by the owner or saved     │
-                 │     3. small decision model: "do the owner's words cover this?"          │
+                 │        + grounding: every recipient named by the owner or saved          │
+                 │     2. small decision model: "do the owner's words cover this?"          │
                  │        sees owner words + rules + action only; must quote; server         │
                  │        verifies quote; unsure = ask; local unsure → escalate to Claude    │
-                 │     4. reviewer (optional): risk + authorization for what 3 held;        │
+                 │     3. reviewer (optional): risk + authorization for what 2 held;        │
                  │        code approves only low risk with a real quote, refuses only high   │
                  │          │                                                               │
                  │   allow ─┼─▶ run tool (built-in, Sandboxes, or MCP integration)          │
@@ -44,7 +44,7 @@ page as "log altered at entry N".
 | File | What it does |
 |---|---|
 | `engine.ts` | The persisted loop. Saves the conversation after every step, so a run can wait hours for an OK and survive a restart. Checks all tool calls of a turn at the same time, runs the allowed ones in order, and holds the turn until every call has an answer, then sends all results back in one message. |
-| `checker.ts` | Kip Check: fixed rules and the owner's logic rules, then the grounding check (every recipient must be named by the owner or be a saved contact), then the isolated decision model with the quote check. The decision model is small and fast (`deciderModel`, default `claude-haiku-5-5`, forced to answer through one strict `decide` call with thinking off); an unsure answer goes to the main model once, then to a person. |
+| `checker.ts` | Kip Check: the policy engine (fixed rules, the owner's logic rules and the grounding check (every recipient must be named by the owner or be a saved contact)), then the isolated decision model with the quote check. The decision model is small and fast (`deciderModel`, default `claude-haiku-5-5`, forced to answer through one strict `decide` call with thinking off); an unsure answer goes to the main model once, then to a person. |
 | `reviewer.ts` | Kip's reviewer, off by default: a second, cheaper model looks at what the decision model held and gives a risk level, how clearly the owner authorized it, and approve, deny or hold. Code approves only low-risk actions of kinds the owner allows, with a verified quote; refuses only high-risk ones; everything else, and any failure or timeout, goes to a person. Pluggable: Claude, a reviewer server (`url`), or a plugin's own model. |
 | `commands.ts` | Reads the shell commands in an action (POSIX quoting and separators; anything it can't read for sure is "can't tell") and matches them against command patterns for the logic rules. |
 | `logic.ts` | The owner's logic rules: tests combined with all/any/not in three values (yes, no, can't tell), validated at startup. Block and ask rules run after the first fixed rules, allow rules after the grounding check; "can't tell" never allows (docs/RULES.md). |
@@ -82,7 +82,7 @@ Kip's approach to permission builds on ideas published by others:
 * **Typed decision models and their evaluations**: ask the checker one typed
   question (covered or not, a quote, a confidence) and let the application's
   code enforce the policy; escalate only low-confidence answers to a bigger
-  model; keep fixed rules in front of any model, because surrounding text can
+  model; keep a policy engine in code in front of any model, because surrounding text can
   flip a model's answer.
 
 ## What's deliberately simple in v1

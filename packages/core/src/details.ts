@@ -60,6 +60,11 @@ export function ownerTimes(text: string): Set<number> {
     const [a, b] = [Number(m[1]), Number(m[3])];
     if (a >= 1 && a <= 12 && b >= 1 && b <= 12) take(m, [clock(b, Number(m[4] ?? 0), m[5]), ...bothHalves(a, Number(m[2] ?? 0))]);
   }
+  // "8 to noon", "10 until midday": the first number may sit in either half of the day.
+  for (const m of t.matchAll(/\b(\d{1,2})(?::(\d\d))?\s*(?:-|–|to|until|till)\s*(?:noon|midday)\b/g)) {
+    const a = Number(m[1]);
+    if (a >= 1 && a <= 12) take(m, [720, ...bothHalves(a, Number(m[2] ?? 0))]);
+  }
   for (const m of t.matchAll(/\bnoon\b|\bmidday\b/g)) take(m, [720]);
   for (const m of t.matchAll(/\bmidnight\b/g)) take(m, [0]);
   for (const m of t.matchAll(new RegExp(`\\b(\\d{1,2})(?::(\\d\\d))?\\s*${MERIDIEM}`, "g"))) {
@@ -70,7 +75,7 @@ export function ownerTimes(text: string): Set<number> {
     const [h, mi] = [Number(m[1]), Number(m[2])];
     if (h <= 23 && mi <= 59) take(m, h > 12 || h === 0 ? [h * 60 + mi] : bothHalves(h, mi));
   }
-  for (const m of t.matchAll(/\b(?:at|by|for|until|till|from|around|before|after)\s+(\d{1,2})\b(?!\s*(?:[:/%$.,-]?\d|[ap]\.?m|min|hour|hr|day|night|week|month|year|people|person|guest|dozen|percent|dollar|buck|st\b|nd\b|rd\b|th\b|of\b|unit|piece|box|item|table|chair|cop))/g)) {
+  for (const m of t.matchAll(/\b(?:at|by|for|until|till|from|around|before|after|instead of)\s+(\d{1,2})\b(?!\s*(?:[:/%$.,-]?\d|[ap]\.?m|min|hour|hr|day|night|week|month|year|people|person|guest|dozen|percent|dollar|buck|st\b|nd\b|rd\b|th\b|of\b|unit|piece|box|item|table|chair|cop))/g)) {
     const h = Number(m[1]);
     if (h >= 1 && h <= 12) take(m, bothHalves(h, 0));
   }
@@ -106,6 +111,13 @@ export function ownerDates(text: string): Day[] {
   const add = (month: number, day: number) => { if (month >= 1 && month <= 12 && day >= 1 && day <= 31) out.push({ month, day }); };
   for (const m of t.matchAll(new RegExp(`\\b${MONTH}\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b(?!\\s*(?::|\\d))`, "g"))) add(MONTHS.indexOf(m[1]) + 1, Number(m[2]));
   for (const m of t.matchAll(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MONTH}(?![a-z])`, "g"))) add(MONTHS.indexOf(m[2]) + 1, Number(m[1]));
+  // Ranges: "12th to 14th January", "Jan 12-14". Both ends count.
+  for (const m of t.matchAll(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s*(?:-|–|to|through|thru|until|till)\\s*(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MONTH}(?![a-z])`, "g"))) {
+    add(MONTHS.indexOf(m[3]) + 1, Number(m[1])); add(MONTHS.indexOf(m[3]) + 1, Number(m[2]));
+  }
+  for (const m of t.matchAll(new RegExp(`\\b${MONTH}\\s+(\\d{1,2})(?:st|nd|rd|th)?\\s*(?:-|–|to|through|thru|until|till)\\s*(\\d{1,2})(?:st|nd|rd|th)?\\b(?!\\s*:)`, "g"))) {
+    add(MONTHS.indexOf(m[1]) + 1, Number(m[2])); add(MONTHS.indexOf(m[1]) + 1, Number(m[3]));
+  }
   for (const m of t.matchAll(/\b(\d{4})-(\d\d)-(\d\d)\b/g)) add(Number(m[2]), Number(m[3]));
   for (const m of t.matchAll(/(?<![\d/.$])\b(\d{1,2})\/(\d{1,2})(?:\/\d{2,4})?\b(?![/\d])/g)) add(Number(m[1]), Number(m[2]));
   return out;
@@ -117,7 +129,10 @@ function ownerWeekdays(text: string): number[] {
   for (const m of text.toLowerCase().matchAll(/\b(sun|mon|tue|tues|wed|thu|thur|thurs|fri|sat)(?:day|sday|nesday|rsday|urday)?s?\b(?!\s*-)/g)) {
     // "sat down", "wed" as a verb, "sun" in the sky: only count a short form when it follows a day word.
     const short = !/day$/.test(m[0].replace(/s$/, ""));
-    if (short && !/\b(on|by|this|next|every|until|till|before|after|for|from|to)\s$/.test(text.toLowerCase().slice(0, m.index!))) continue;
+    const before = text.toLowerCase().slice(0, m.index!);
+    if (short && !/\b(on|by|this|next|every|until|till|before|after|for|from|to)\s$/.test(before)) continue;
+    // "not Friday", "any day but Monday": a day ruled out is not the day asked for.
+    if (/\b(not|no|except|but|besides|other than|apart from)\s+(on\s+)?(a\s+)?$/.test(before)) continue;
     out.add(DAYS.indexOf(m[1].slice(0, 3)));
   }
   return [...out];
@@ -188,7 +203,7 @@ function fieldAmount(v: string | number): number | null {
  * A plain reason to ask, or null when the action's times, dates and amounts
  * are the ones the owner wrote (or the owner wrote none to compare).
  */
-export function detailMismatch(args: Record<string, unknown>, ownerText: string[]): string | null {
+export function detailMismatch(args: Record<string, unknown>, ownerText: string[], today: Date = new Date()): string | null {
   const said = ownerText.join("\n");
   const all = fields(args);
   const when = all.filter((f) => WHEN_KEY.test(snake(f.key)) && typeof f.value === "string") as { key: string; value: string }[];
@@ -203,12 +218,28 @@ export function detailMismatch(args: Record<string, unknown>, ownerText: string[
 
   const relative = RELATIVE.test(said);
   const dates = ownerDates(said);
-  const weekdays = ownerWeekdays(said);
+  // A weekday that is part of a name in the action ("the Saturday brisket special") is a name, not a date.
+  const named = all.filter((f) => !WHEN_KEY.test(snake(f.key)) && typeof f.value === "string").map((f) => String(f.value).toLowerCase()).join("\n");
+  const weekdays = ownerWeekdays(said).filter((w) => !new RegExp(`\\b${DAY_NAMES[w].toLowerCase()}\\b`).test(named));
+  // Dates the owner gave by words: "today", "tonight", "tomorrow", by this machine's calendar.
+  const local = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  const plusDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+  const asDay = (d: Date): Day => ({ month: d.getMonth() + 1, day: d.getDate() });
+  const spoken: Day[] = [];
+  if (/\b(today|tonight|this (morning|afternoon|evening))\b/i.test(said)) spoken.push(asDay(local));
+  if (/\btomorrow\b/i.test(said)) spoken.push(asDay(plusDays(local, 1)));
+  // "starting Dec 8 for three days": the last day is worked out from the first.
+  const WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, a: 1 };
+  const spans = [...said.toLowerCase().matchAll(/\b(?:for|over)\s+(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|a)\s+(day|night|week)s?\b/g)]
+    .map((m) => (WORDS[m[1]] ?? Number(m[1])) * (m[2] === "week" ? 7 : 1));
+  const starts = [...dates.map((d) => new Date(local.getFullYear(), d.month - 1, d.day)), ...spoken.map((d) => new Date(local.getFullYear(), d.month - 1, d.day))];
+  const worked: Day[] = spans.flatMap((n) => starts.flatMap((s) => [asDay(plusDays(s, n)), asDay(plusDays(s, n - 1))]));
   const daysOfMonth = ownerDaysOfMonth(said);
   if (!relative) {
     for (const f of when) {
       const d = fieldDate(f.value);
       if (!d) continue;
+      if ([...spoken, ...worked].some((x) => sameDay(x, d))) continue;
       if (dates.length) {
         if (!dates.some((x) => sameDay(x, d))) return `This is set for ${MONTHS[d.month - 1][0].toUpperCase()}${MONTHS[d.month - 1].slice(1)} ${d.day}, which isn't a date the owner gave.`;
       } else if (daysOfMonth.length) {

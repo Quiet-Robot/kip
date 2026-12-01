@@ -155,6 +155,16 @@ with personal data removed. All of these are off by default.
 model for Kip Check, trained for exactly that job. Hosted Kip isn't open to customers yet, and the open source Kip keeps working
 with the models above.
 
+## Let Kip learn your business first
+
+Turn on **apprentice mode** (`"apprentice": true` in `kip.config.json`) and
+Kip only looks things up for a week or two. It notes what it would have done,
+asks you a few one-tap questions a day ("I would have paid this invoice. Should
+I have asked?"), and then suggests a starter setup: which actions to turn off,
+known payees and payment limits, contacts, things to remember and documents to
+add. You approve each one, then turn apprentice mode off to go live. See
+[docs/APPRENTICE.md](docs/APPRENTICE.md).
+
 ## Free plugins
 
 Kip comes with free plugins for the everyday tools of a small business. Each

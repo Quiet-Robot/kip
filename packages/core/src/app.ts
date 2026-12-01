@@ -20,6 +20,7 @@ import { builtinTools, indexFolder, type Mailer } from "./tools/builtin.ts";
 import type { Tool } from "./tools/types.ts";
 import { reviewerFrom, type Reviewer } from "./reviewer.ts";
 import { fastFrom, fastPolicyFromEnv, type FastChecker } from "./fast.ts";
+import { Apprentice, apprenticeSettings, type ApprenticeSettings } from "./apprentice.ts";
 
 export interface KipConfig {
   business: { name: string };
@@ -43,6 +44,13 @@ export interface KipConfig {
    * AI model; "live" means the demo is using Claude with your API key.
    */
   demo?: boolean | "scripted" | "live";
+  /**
+   * Apprentice mode: Kip only looks things up and calculates, and notes what
+   * it would have done with everything else for the owner to review (see
+   * docs/APPRENTICE.md). true, or { "judge": "code", "questionsPerDay": 5 }.
+   * KIP_APPRENTICE=1 in .env turns it on too. Turn it off to go live.
+   */
+  apprentice?: boolean | Partial<ApprenticeSettings>;
   /** Show how much AI each piece of work used. On by default; a public demo turns it off. */
   showUsage?: boolean;
 }
@@ -57,6 +65,8 @@ export interface Kip {
   decider: Decider;
   /** Sharing Kip Check decisions with Quiet Robot; null when off (the default). */
   share: DecisionShare | null;
+  /** Apprentice mode's log, daily questions and report. Always there; `apprentice.on` says whether Kip is only watching. */
+  apprentice: Apprentice;
   rules: DataRules;
   models: Models;
   integrations: LoadedIntegration[];
@@ -213,7 +223,12 @@ export async function createKip(config: KipConfig, opts: { jobs?: Job[]; extraTo
   const share = shareConfig ? new DecisionShare(db, rules, config.business.name, shareConfig, opts.fetch) : null;
   if (share) audit.log("sharing.on", { url: new URL(shareConfig!.url).host }, { actor: "system" });
 
-  const engine = new Engine({ db, audit, models, checker, rules, sandbox, tools, jobs, businessName: config.business.name, share });
+  // Apprentice mode: the policy engine refuses all but reads and calculations, and the log notes the rest.
+  const apprentice = new Apprentice(db, audit, apprenticeSettings(config.apprentice, process.env));
+  checker.apprentice = apprentice.on ? apprentice : null;
+  if (apprentice.on) audit.log("apprentice.on", { judge: apprentice.settings.judge, questionsPerDay: apprentice.settings.questionsPerDay, runs: apprentice.settings.runs }, { actor: "system" });
+
+  const engine = new Engine({ db, audit, models, checker, rules, sandbox, tools, jobs, businessName: config.business.name, share, apprentice: apprentice.on ? apprentice : null });
 
   // The owner's choices from the Rules page override the config, per action.
   const loadToolModes = () => {
@@ -302,7 +317,7 @@ export async function createKip(config: KipConfig, opts: { jobs?: Job[]; extraTo
 
   engine.resumeAll();
   return {
-    config, db, audit, engine, checker, decider: new Decider(models, rules, checker.policy.threshold), share, rules, models, integrations, tick, setToolMode, modelSettings,
+    config, db, audit, engine, checker, decider: new Decider(models, rules, checker.policy.threshold), share, apprentice, rules, models, integrations, tick, setToolMode, modelSettings,
     async close() {
       clearTimeout(debounce);
       watcher?.close();

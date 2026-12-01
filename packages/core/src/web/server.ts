@@ -15,6 +15,7 @@ import { html, LIVE_SCRIPT_HASH, page, raw, type Html } from "./html.ts";
 import { editableFields, emailPreview, fileTitle, md, presentAction, type EmailView } from "./present.ts";
 import { draftContext, type DraftContext } from "./context.ts";
 import { modelRoutes } from "./models.ts";
+import { apprenticeApi, apprenticeRoutes } from "./apprentice.ts";
 import { TOOL_MODES, type ToolMode } from "../checker.ts";
 import { describeRule } from "../logic.ts";
 import { DecideError, validateQuestion } from "../decide.ts";
@@ -158,7 +159,9 @@ export function createServer(kip: Kip, opts: ServerOptions) {
   /** A run that finished but left a draft for a person reads "needs your OK", not "done". */
   const statusOf = (r: RunRow) => r.status === "done" && one(kip.db, "select 1 from outbox where run_id = ? and status = 'draft' and kind = 'email'", r.id) ? "waiting_approval" : r.status;
   const render = (c: Context, title: string, active: string, body: Html, refresh?: number, status: 200 | 409 = 200, live = false) =>
-    c.html(page({ title, active, user: who(c) ?? undefined, waiting: waiting(), refresh, live, business }, body), status);
+    c.html(page({ title, active, user: who(c) ?? undefined, waiting: waiting(), refresh, live, business, apprentice: showApprentice() }, body), status);
+  /** The Apprentice page is in the menu while Kip is an apprentice, and afterwards while there's something it noted. */
+  const showApprentice = () => kip.apprentice.on || !!one(kip.db, "select 1 from apprentice_log limit 1");
 
   // ----- webhooks (outside systems start background work; no session) -----
   app.post("/hooks/:job/:token", async (c) => {
@@ -215,6 +218,7 @@ export function createServer(kip: Kip, opts: ServerOptions) {
     }
   });
   app.get("/api/approvals", (c) => c.json(all(kip.db, "select id, run_id, tool, summary, reason, status, created_at from approvals where status = 'pending' order by created_at")));
+  apprenticeApi(app, kip);
   app.get("/api/audit", (c) => c.json({ verify: kip.audit.verify(), events: kip.audit.list({ limit: Number(c.req.query("limit")) || 200 }) }));
 
   // ----- sign in -----
@@ -270,6 +274,8 @@ export function createServer(kip: Kip, opts: ServerOptions) {
 
   // ----- the AI model page (web/models.ts) -----
   modelRoutes(app, kip, render, who);
+  // ----- apprentice mode (web/apprentice.ts) -----
+  apprenticeRoutes(app, kip, render, who);
 
   // Kip can't work without an AI model, so picking one comes first: until
   // there is one, every page leads to the AI model page.
@@ -289,6 +295,7 @@ export function createServer(kip: Kip, opts: ServerOptions) {
       <p class="lead">${n ? `${n} thing${n > 1 ? "s" : ""} waiting for your OK.` : "Nothing is waiting for you."}</p>
       ${kip.config.demo === "live" ? html`<div class="card ask"><b>This is the demo, using Claude.</b> Kip is answering with your API key, from sample documents for ${business}. Emails it writes go to the Outbox and are never sent. Try "Ask Kip": ask about prices, hours or policies, or ask for a quote.</div>`
         : kip.config.demo ? html`<div class="card ask"><b>This is the scripted demo.</b> A simple script plays the part of the AI, so it only knows a few things: greetings, questions about the sample price sheet and policies, and quotes. Nothing leaves this computer. <b>To try the real thing,</b> add your Claude API key to the <span class="mono">.env</span> file in your Kip folder as <span class="mono">ANTHROPIC_API_KEY=...</span> and run the demo again.</div>` : ""}
+      ${kip.apprentice.on ? html`<div class="card ask"><b>Kip is in apprentice mode.</b> It looks things up and works things out, but doesn't draft, change, send or pay anything yet. It notes what it would have done. ${(() => { const n = kip.apprentice.questions().length; return n ? html`<a href="/apprentice">${n} quick question${n > 1 ? "s" : ""} for you today</a>` : html`<a href="/apprentice">See what it noted</a>`; })()}</div>` : ""}
       ${pending.map(approvalCard)}${drafts.map((o) => draftCard(o, "/"))}
       <h2>What can Kip do for you?</h2>
       <div class="grid">${kip.engine.jobs.map((j) => html`<a class="job" href="/jobs/${j.id}"><b>${j.name}</b><span>${j.description}</span></a>`)}</div>
@@ -637,7 +644,7 @@ export function createServer(kip: Kip, opts: ServerOptions) {
     const t = e.at.slice(11, 19);
     switch (e.action) {
       case "run.started": return html`<div class="step"><span class="dot"></span><div>${t} Started on ${d.route === "local" ? "the local model" : String(d.model)}${(d.redacted as number) > 0 ? ` · ${d.redacted} private value(s) hidden from the AI` : ""}</div></div>`;
-      case "check": return html`<div class="step"><span class="dot ${d.decision}"></span><div>${t} <span class="mono">${d.tool}</span> · ${d.decision === "allow" ? "allowed" : d.decision === "ask" ? "held for a person" : "refused"} <span class="muted small">(${d.layer === "rules" ? "fixed rule" : d.layer === "logic" ? "your rule" : d.layer === "grounding" ? "recipient check" : d.layer === "reviewer" ? "Kip's reviewer" : "checker"}: ${d.reason}${d.quote ? `; owner said “${d.quote}”` : ""}${typeof d.ms === "number" && d.ms > 0 ? ` · ${d.ms} ms` : ""})</span></div></div>`;
+      case "check": return html`<div class="step"><span class="dot ${d.decision}"></span><div>${t} <span class="mono">${d.tool}</span> · ${d.decision === "allow" ? "allowed" : d.decision === "ask" ? "held for a person" : "refused"} <span class="muted small">(${d.layer === "apprentice" ? "apprentice mode" : d.layer === "rules" ? "fixed rule" : d.layer === "logic" ? "your rule" : d.layer === "grounding" ? "recipient check" : d.layer === "reviewer" ? "Kip's reviewer" : "checker"}: ${d.reason}${d.quote ? `; owner said “${d.quote}”` : ""}${typeof d.ms === "number" && d.ms > 0 ? ` · ${d.ms} ms` : ""})</span></div></div>`;
       case "tool.ran": return html`<div class="step"><span class="dot allow"></span><div>${t} Ran <span class="mono">${d.tool}</span> <span class="muted small">${d.ms} ms</span></div></div>`;
       case "tool.error": return html`<div class="step"><span class="dot block"></span><div>${t} <span class="mono">${d.tool}</span> failed: ${d.error}</div></div>`;
       case "approval.approved": case "approval.denied": return html`<div class="step"><span class="dot ${e.action.endsWith("approved") ? "allow" : "block"}"></span><div>${t} ${e.actor.replace("person:", "")} ${e.action.endsWith("approved") ? "approved" : "declined"} <span class="mono">${d.tool}</span>${d.note ? ` · “${d.note}”` : ""}</div></div>`;

@@ -27,3 +27,4 @@ export { NoulChecker, fastFrom, fastSettings, fastPolicyFromEnv, actionText as f
 export { recordMismatch, readMismatch, ownerFiles, nearMissNames, lookalikeFiles, wipedFields, editDistance } from "./records.ts";
 export { detailMismatch, ownerTimes, ownerDates, ownerAmounts } from "./details.ts";
 export { routerSettings, RouterError, MonthlyCount, DEFAULT_ROUTER, DEFAULT_ESCALATE_MODEL, type RouterSettings } from "./router.ts";
+export { Apprentice, apprenticeSettings, questionOf, ApprenticeError, DEFAULT_APPRENTICE, ANSWERS as APPRENTICE_ANSWERS, type ApprenticeSettings, type Answer as ApprenticeAnswer, type LogEntry as ApprenticeLogEntry, type Question as ApprenticeQuestion, type Recommendation, type RecKind, type ApplyHooks } from "./apprentice.ts";

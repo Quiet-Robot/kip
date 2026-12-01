@@ -58,6 +58,32 @@ export interface ActionView {
   details: [string, Html | string][];
   /** Where the change happens, in small print (file and row, for example). */
   where?: string;
+  /** For a change to something that already exists: each value as it is now and as it will be. */
+  changes?: { label: string; now: string; empty: boolean; after: Html | string }[];
+  /** What the changed thing is, in a few words (e.g. "Wednesday · 1:00-3:00 · Jo"). */
+  context?: string;
+}
+
+/** A spreadsheet cell that only marks an empty slot: "", "(open)", "free", "TBD"... */
+const EMPTY_CELL = /^\s*[([]?\s*(open|empty|free|available|tbd|none|-+)?\s*[)\]]?\s*$/i;
+
+/**
+ * One spreadsheet row as the spreadsheets plugin describes it
+ * ("Row 6: day: Wednesday | time: 1:00-3:00 | customer: (open)"), as
+ * column -> value. Null when the text isn't a row.
+ */
+export function parseRowText(text: string, row: number): Record<string, string> | null {
+  const line = text.split("\n").find((l) => l.startsWith(`Row ${row}: `));
+  if (!line) return null;
+  const body = line.slice(`Row ${row}: `.length);
+  const out: Record<string, string> = {};
+  if (body === "(empty)") return out;
+  for (const part of body.split(" | ")) {
+    const i = part.indexOf(": ");
+    if (i <= 0) return null;
+    out[part.slice(0, i)] = part.slice(i + 2);
+  }
+  return out;
 }
 
 const str = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : String(v));
@@ -133,7 +159,7 @@ const minutes = (n: unknown) => {
  * tools are named "<integration>__<action>", so the part after "__" is what is
  * matched. Anything not listed falls back to the action's own summary.
  */
-export function presentAction(tool: string, args: Record<string, unknown>, summary: string, opts: { from?: string } = {}): ActionView {
+export function presentAction(tool: string, args: Record<string, unknown>, summary: string, opts: { from?: string; before?: Record<string, string> } = {}): ActionView {
   const action = tool.includes("__") ? tool.slice(tool.lastIndexOf("__") + 2) : tool;
   const a = args;
   const asList = (v: unknown) => (Array.isArray(v) ? v.map(str) : str(v) ? [str(v)] : []);
@@ -149,8 +175,33 @@ export function presentAction(tool: string, args: Record<string, unknown>, summa
         email: { from: opts.from, to: str(a.to), subject: str(a.subject), body: str(a.body) }, details: [] };
     case "update_row": {
       const who = firstValue(a.values);
-      return { kind: "Spreadsheet", question: `Update ${fileTitle(str(a.file))}${who ? ` for ${who}` : ""}?`, yes: "Update it", no: "Leave it as is",
-        details: detailsOf(a, ["file", "row"]), where: `In ${str(a.file)}${a.sheet ? `, sheet ${str(a.sheet)}` : ""}, row ${str(a.row)}. Only these columns change.` };
+      const title = fileTitle(str(a.file));
+      const values = (a.values && typeof a.values === "object" ? a.values : {}) as Record<string, unknown>;
+      const where = `Row ${str(a.row)} of ${str(a.file)}${a.sheet ? `, sheet ${str(a.sheet)}` : ""}. Nothing else in the file changes.`;
+      const before = opts.before;
+      if (!before) {
+        // Kip couldn't read the row, so say plainly that these are only the new values.
+        return { kind: "Spreadsheet", question: `Change row ${str(a.row)} of ${title}${who ? ` to ${who}` : ""}?`, yes: "Make the change", no: "Don't change it",
+          details: detailsOf(a, ["file", "row"]), where: `${where} Kip couldn't show what's in the row now, so check it before you say yes.` };
+      }
+      const lc = (k: string) => k.trim().toLowerCase();
+      const nowOf = (k: string) => Object.entries(before).find(([bk]) => lc(bk) === lc(k))?.[1] ?? "";
+      const changes = Object.entries(values).map(([k, v]) => {
+        const now = nowOf(k);
+        const empty = EMPTY_CELL.test(now);
+        return { label: k.charAt(0).toUpperCase() + k.slice(1), now: empty ? (now.trim() ? "open" : "empty") : now, empty, after: valueOf(v, k) };
+      });
+      const changed = new Set(Object.keys(values).map(lc));
+      const context = Object.entries(before).filter(([k, v]) => !changed.has(lc(k)) && !EMPTY_CELL.test(v)).map(([, v]) => v).slice(0, 4).join(" · ");
+      const open = changes.every((c) => c.empty);
+      const overwrites = changes.filter((c) => !c.empty && c.now !== str(c.after)).length;
+      const slot = context ? ` (${context})` : "";
+      const question = open
+        ? `Put ${who || "this"} in the open slot${slot} on ${title}?`
+        : `Change the ${context ? `${context} line` : `line in row ${str(a.row)}`} on ${title}?`;
+      return { kind: "Spreadsheet", question, yes: open ? "Fill the slot" : "Make the change", no: "Don't change it",
+        details: [], changes, context,
+        where: overwrites ? `${where} ${overwrites === 1 ? "One value" : `${overwrites} values`} already there will be replaced.` : where };
     }
     case "add_row": {
       const who = firstValue(a.values);

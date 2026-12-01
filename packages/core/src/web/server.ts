@@ -12,13 +12,14 @@ import type { Kip } from "../app.ts";
 import { all, one, run as exec, now } from "../db.ts";
 import type { LiveEvent, RunRow } from "../engine.ts";
 import { html, LIVE_SCRIPT_HASH, page, raw, type Html } from "./html.ts";
-import { editableFields, emailPreview, fileTitle, md, presentAction, type EmailView } from "./present.ts";
+import { editableFields, emailPreview, fileTitle, md, parseRowText, presentAction, type EmailView } from "./present.ts";
 import { draftContext, type DraftContext } from "./context.ts";
 import { modelRoutes } from "./models.ts";
 import { TOOL_MODES, type ToolMode } from "../checker.ts";
 import { describeRule } from "../logic.ts";
+import { periodStarts } from "../money.ts";
 import { DecideError, validateQuestion } from "../decide.ts";
-import { clip as clipText, type Risk } from "../tools/types.ts";
+import { clip as clipText, type Risk, type ToolContext } from "../tools/types.ts";
 
 const AUTO_KINDS: Risk[] = ["read", "draft", "compute"];
 const PLAIN_ACTIONS: Record<string, string> = {
@@ -279,7 +280,7 @@ export function createServer(kip: Kip, opts: ServerOptions) {
   });
 
   // ----- home -----
-  app.get("/", (c) => {
+  app.get("/", async (c) => {
     const pending = pendingApprovals();
     const drafts = draftsWaiting();
     const n = pending.length + drafts.length;
@@ -289,7 +290,7 @@ export function createServer(kip: Kip, opts: ServerOptions) {
       <p class="lead">${n ? `${n} thing${n > 1 ? "s" : ""} waiting for your OK.` : "Nothing is waiting for you."}</p>
       ${kip.config.demo === "live" ? html`<div class="card ask"><b>This is the demo, using Claude.</b> Kip is answering with your API key, from sample documents for ${business}. Emails it writes go to the Outbox and are never sent. Try "Ask Kip": ask about prices, hours or policies, or ask for a quote.</div>`
         : kip.config.demo ? html`<div class="card ask"><b>This is the scripted demo.</b> A simple script plays the part of the AI, so it only knows a few things: greetings, questions about the sample price sheet and policies, and quotes. Nothing leaves this computer. <b>To try the real thing,</b> add your Claude API key to the <span class="mono">.env</span> file in your Kip folder as <span class="mono">ANTHROPIC_API_KEY=...</span> and run the demo again.</div>` : ""}
-      ${pending.map(approvalCard)}${drafts.map((o) => draftCard(o, "/"))}
+      ${await approvalCards(pending)}${drafts.map((o) => draftCard(o, "/"))}
       <h2>What can Kip do for you?</h2>
       <div class="grid">${kip.engine.jobs.map((j) => html`<a class="job" href="/jobs/${j.id}"><b>${j.name}</b><span>${j.description}</span></a>`)}</div>
       <h2>Recent work</h2>${runTable(recent)}`, recent.some((r) => r.status === "running") ? 4 : undefined);
@@ -314,7 +315,7 @@ export function createServer(kip: Kip, opts: ServerOptions) {
 
   // ----- runs -----
   app.get("/runs", (c) => render(c, "Work", "/runs", html`<h1>Work</h1><p class="lead">Everything Kip has worked on.</p>${runTable(all<RunRow>(kip.db, "select * from runs order by created_at desc limit 100"))}`));
-  app.get("/runs/:id", (c) => {
+  app.get("/runs/:id", async (c) => {
     const r = kip.engine.getRun(c.req.param("id"));
     if (!r) return c.notFound();
     const events = kip.audit.list({ runId: r.id, limit: 500 }).reverse();
@@ -343,7 +344,7 @@ export function createServer(kip: Kip, opts: ServerOptions) {
           `started ${when(r.created_at)}`,
         ].filter(Boolean).join(" · ")}</p>
       ${live ? html`<div class="card" id="live-answer" hidden><b>Kip is writing</b><div class="result" data-text aria-live="polite"></div></div>` : ""}
-      ${approvals.filter((a) => a.status === "pending").map(approvalCard)}
+      ${await approvalCards(approvals.filter((a) => a.status === "pending"))}
       ${drafts.length ? html`<h2>${drafts.some((o) => o.status === "draft") ? "Ready for your OK" : "What Kip wrote"}</h2>${drafts.map((o) => draftCard(o, `/runs/${r.id}`))}` : ""}
       ${r.result ? html`<div class="card"><b>Kip's summary</b><div style="margin-top:6px">${md(r.result)}</div></div>` : ""}
       ${r.error ? html`<div class="card"><b>Why it stopped</b><p>${r.error}</p></div>` : ""}
@@ -405,12 +406,12 @@ export function createServer(kip: Kip, opts: ServerOptions) {
   app.post("/runs/:id/stop", (c) => { kip.engine.stop(c.req.param("id"), who(c)!); return c.redirect(`/runs/${c.req.param("id")}`); });
 
   // ----- approvals -----
-  app.get("/approvals", (c) => {
+  app.get("/approvals", async (c) => {
     const pending = pendingApprovals();
     const drafts = draftsWaiting();
     const past = all<ApprovalRow>(kip.db, "select * from approvals where status != 'pending' order by coalesce(decided_at, created_at) desc limit 50");
     return render(c, "Needs your OK", "/approvals", html`<h1>Needs your OK</h1><p class="lead">Kip pauses here before anything important. Nothing below has happened yet.</p>
-      ${pending.length || drafts.length ? html`${pending.map(approvalCard)}${drafts.map((o) => draftCard(o, "/approvals"))}` : html`<p class="empty">All clear.</p>`}
+      ${pending.length || drafts.length ? html`${await approvalCards(pending)}${drafts.map((o) => draftCard(o, "/approvals"))}` : html`<p class="empty">All clear.</p>`}
       <h2>Decided</h2>${past.length ? "" : html`<p class="empty">Nothing decided yet.</p>`}<table${past.length ? "" : " hidden"}><tr><th>When</th><th>What</th><th>Decision</th><th>By</th></tr>
       ${past.map((a) => html`<tr><td class="small">${(a.decided_at ?? a.created_at).slice(0, 16).replace("T", " ")}</td><td>${a.summary}</td><td>${a.status === "used" ? "approved" : a.status}</td><td>${a.decided_by ?? ""}</td></tr>`)}</table>`);
   });
@@ -483,6 +484,7 @@ export function createServer(kip: Kip, opts: ServerOptions) {
 
   // ----- rules and activity -----
   const RISK_WORDS: Record<string, string> = { change: "changes to your own records", outside: "messages and other things that reach outside" };
+  const moneyLetsThrough = (name: string) => kip.checker.moneySettings.on && !!kip.checker.moneySettings.tools[name];
   const reviewerCard = () => {
     const r = kip.checker.reviewer;
     if (!r) return "";
@@ -493,16 +495,60 @@ export function createServer(kip: Kip, opts: ServerOptions) {
       ${s.mayDeny ? "It may refuse high-risk actions; Kip tells you, and you can still ask for it in your own words." : "It never refuses anything; it only adds a note to the approval card."}
       It never handles money, private data, scheduled sends, new recipients or actions you set to always ask.</p>`;
   };
+  /** The money rules, as the owner sees them: limits, what ran on its own, and open bills. */
+  const moneyCard = (saved: string | undefined) => {
+    const m = kip.checker.moneySettings;
+    const h = kip.checker.payments;
+    const cur = (n: number) => `${m.currency === "USD" ? "$" : `${m.currency} `}${n.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
+    if (!m.on) {
+      return html`<h2>Money</h2><div class="card"><p><b>Off.</b> Every payment waits for a person. You can let small, regular payments to people you've paid before run on their own: set <span class="mono">policy.money</span> in kip.config.json (see the policy engine guide). Changed bank details and new payees always ask.</p></div>`;
+    }
+    const { day, month } = periodStarts(new Date());
+    const today = h?.paidOnItsOwnSince(day, m.currency) ?? 0;
+    const thisMonth = h?.paidOnItsOwnSince(month, m.currency) ?? 0;
+    const recent = h?.recentOnItsOwn(10) ?? [];
+    const bills = h?.bills("open") ?? [];
+    return html`<h2>Money</h2><div class="card">
+      <p><b>On.</b> A payment runs without asking only when all of these hold: it's at most ${cur(m.perPayment)}; payments made on their own stay under ${cur(m.perDay)} a day and ${cur(m.perMonth)} a month; a person has paid this payee before${m.knownPayees.length ? ` (or it's one of your ${m.knownPayees.length} saved payees)` : ""}, to the same bank details; and you wrote the amount, it matches an open bill below${m.trustedPriceSheets.length ? ", it's on your trusted price sheet" : ""}, or it's within ${Math.round(m.usualAmountTolerance * 100)}% of the last three payments a person approved. ${m.modelCheck ? "Kip Check's AI then looks once and can only hold it for you." : ""} ${m.backgroundMayPay ? "" : "Scheduled work never pays on its own."}</p>
+      <p class="small muted">New payees, changed bank details, repeats within ${m.duplicateDays} days and anything over a limit always ask. Payments these rules may let through: ${Object.keys(m.tools).map((t) => html`<span class="mono">${t}</span> `)}</p>
+      <p>Paid without asking: <b>${cur(today)}</b> today, <b>${cur(thisMonth)}</b> this month.</p>
+      ${recent.length ? html`<table><tr><th>When</th><th>Payee</th><th>Amount</th><th>Rule</th></tr>${recent.map((r) => html`<tr><td class="small">${r.at.slice(5, 16).replace("T", " ")}</td><td>${r.payee_key}</td><td>${cur(r.amount)}${r.ok ? "" : " (failed)"}</td><td class="small mono">${r.rule ?? ""}</td></tr>`)}</table>` : ""}
+      <b>Open bills</b><p class="small muted">A payment can match a bill a person entered here. Bills in emails or documents never count: a planted invoice is how payment fraud works.</p>
+      ${saved === "bill" ? html`<p class="pill done">Bill added</p>` : ""}
+      ${bills.length ? html`<table><tr><th>Payee</th><th>Amount</th><th>Reference</th><th>Added by</th><th></th></tr>${bills.map((b) => html`<tr><td>${b.payee}</td><td>${cur(b.amount)}</td><td>${b.reference}</td><td class="small">${b.added_by.replace(/^person:/, "")}</td><td><form method="post" action="/rules/bills/${b.id}/cancel" class="inline"><button class="btn light">Cancel</button></form></td></tr>`)}</table>` : html`<p class="small">No open bills.</p>`}
+      <form method="post" action="/rules/bills"><label>Payee (exactly as the payment names them)</label><input name="payee" required maxlength="120">
+        <label>Amount (${m.currency})</label><input name="amount" required inputmode="decimal" pattern="[0-9,]+(\\.[0-9]{1,2})?">
+        <label>Reference (optional)</label><input name="reference" maxlength="60">
+        <p><button class="btn go" type="submit">Add bill</button></p></form></div>`;
+  };
+  app.post("/rules/bills", async (c) => {
+    const h = kip.checker.payments;
+    const m = kip.checker.moneySettings;
+    if (!h || !m.on) return c.redirect("/rules");
+    const b = await c.req.parseBody();
+    const payee = String(b.payee ?? "").trim().slice(0, 120);
+    const amount = Number(String(b.amount ?? "").replace(/,/g, ""));
+    if (!payee || !(amount > 0) || Math.abs(Math.round(amount * 100) - amount * 100) > 1e-6) return c.redirect("/rules");
+    const bill = h.addBill({ payee, amount, currency: m.currency, reference: String(b.reference ?? "").slice(0, 60) }, `person:${who(c)}`);
+    kip.audit.log("money.bill_added", { bill: bill.id, payee, amount, currency: m.currency, reference: bill.reference }, { actor: `person:${who(c)}` });
+    return c.redirect("/rules?saved=bill");
+  });
+  app.post("/rules/bills/:id/cancel", (c) => {
+    const h = kip.checker.payments;
+    if (h) h.setBill(c.req.param("id"), "canceled");
+    kip.audit.log("money.bill_canceled", { bill: c.req.param("id") }, { actor: `person:${who(c)}` });
+    return c.redirect("/rules");
+  });
   app.get("/rules", (c) => {
     const p = kip.checker.policy;
     const word = { keep_local: "stays on this machine", redact: "hidden from cloud AI", block: "Kip refuses to work with it" } as const;
-    return render(c, "Rules", "/rules", html`<h1>Rules</h1><p class="lead">How Kip treats private data and which actions need a person.</p>
+    return render(c, "Policy engine", "/rules", html`<h1>Policy engine</h1><p class="lead">The rules Kip works out in plain code before any AI is asked: how it treats private data, which actions need a person, and when a payment may run on its own. No AI can overrule them; an AI can only add a reason to ask you.</p>
       <h2>Private data</h2><table><tr><th>Kind of data</th><th>What happens</th><th>May leave the business?</th></tr>
       ${kip.rules.rules.map((r) => html`<tr><td>${r.label}</td><td>${word[r.action]}</td><td>${r.mayLeave ? "yes" : "no"}</td></tr>`)}</table>
       <h2>Actions</h2><div class="card"><ul>
         <li>Looking things up, drafting and calculations run on their own.</li>
         <li>Changing records and contacting anyone outside are checked against what you asked for. If your words don't clearly cover it, Kip asks.</li>
-        <li>Anything involving money always asks, and private data the rules above keep inside never leaves.</li>
+        <li>${kip.checker.moneySettings.on ? "Payments ask unless your money rules below let them through" : "Anything involving money always asks"}, and private data the rules above keep inside never leaves.</li>
         <li>Scheduled work ${p.backgroundMaySend ? "may send messages your standing instruction covers" : "may read and draft, but sending always asks"}.</li>
       </ul>${p.ownerRules.length ? html`<b>Your own rules</b><ul>${p.ownerRules.map((r) => html`<li>${r}</li>`)}</ul>` : ""}${p.logic.length
         ? html`<b>Rules Kip works out without AI</b><p class="muted small">Checked in order, before any AI is asked. When a rule can't tell from an action, a refuse or ask rule holds it for a person, and an allow rule leaves it to Kip Check.</p><ol>${p.logic.map((r) => {
@@ -510,17 +556,19 @@ export function createServer(kip: Kip, opts: ServerOptions) {
           return html`<li>${describeRule(r)}${r.why ? html` <span class="muted small">${r.why}</span>` : ""}${n ? html` <span class="muted small">(tested on ${n} example${n === 1 ? "" : "s"} each time Kip starts)</span>` : ""}</li>`;
         })}</ol>`
         : ""}${reviewerCard()}</div>
+      ${moneyCard(c.req.query("saved"))}
       <h2>Sharing decisions</h2><div class="card">${kip.share
         ? html`<p><b>On.</b> Kip sends each Kip Check decision to ${new URL(kip.share.config.url).host} to help train a better decision model: your words, the action, Kip Check's answer and whether you approved, changed or declined it. Names of your contacts, email addresses, phone numbers and the private data above are replaced with placeholders on this machine first. Remove <span class="mono">KIP_SHARE_URL</span> and <span class="mono">KIP_SHARE_TOKEN</span> to turn it off.</p>`
         : html`<p><b>Off.</b> Kip Check decisions stay on this machine. You can choose to share them with Quiet Robot, with personal data removed first, to help train a better decision model.</p>`}</div>
       <h2>What each action does</h2>
       <p class="lead">Pick, for each thing Kip can do, whether Kip Check decides, a person approves it every time, or it's turned off. Changes apply to the next step Kip takes and are recorded in Activity.</p>
-      ${c.req.query("saved") ? html`<p class="pill done">Saved</p>` : ""}
+      ${c.req.query("saved") === "1" ? html`<p class="pill done">Saved</p>` : ""}
       <form method="post" action="/rules/actions"><table><tr><th>Action</th><th>Kind</th><th>Who decides</th></tr>
       ${kip.engine.tools.map((t) => {
         const mode = kip.checker.modeOf(t.spec.name);
-        const opts: [ToolMode, string][] = t.risk === "money" ? [["ask", "Always ask (money)"], ["off", "Off"]] : [["decide", AUTO_KINDS.includes(t.risk) ? "Runs on its own" : "Kip Check decides"], ["ask", "Always ask"], ["off", "Off"]];
-        const current = t.risk === "money" && mode === "decide" ? "ask" : mode;
+        const listed = moneyLetsThrough(t.spec.name);
+        const opts: [ToolMode, string][] = t.risk === "money" ? [...(listed ? [["decide", "Money rules decide"] as [ToolMode, string]] : []), ["ask", "Always ask (money)"], ["off", "Off"]] : [["decide", AUTO_KINDS.includes(t.risk) ? "Runs on its own" : "Kip Check decides"], ["ask", "Always ask"], ["off", "Off"]];
+        const current = t.risk === "money" && mode === "decide" && !listed ? "ask" : mode;
         return html`<tr><td>${PLAIN_ACTIONS[t.spec.name] ?? clipText(t.spec.description, 90)}<br><small class="mono">${t.spec.name}</small></td><td>${KIND_WORDS[t.risk] ?? t.risk}</td>
           <td><select style="min-width:12em" name="mode_${t.spec.name}" aria-label="Who decides for ${t.spec.name}">${opts.map(([v, label]) => html`<option value="${v}" ${v === current ? "selected" : ""}>${label}</option>`)}</select></td></tr>`;
       })}</table><p><button class="btn go" type="submit">Save</button></p></form>`);
@@ -531,7 +579,7 @@ export function createServer(kip: Kip, opts: ServerOptions) {
     for (const t of kip.engine.tools) {
       const v = b[`mode_${t.spec.name}`];
       if (typeof v !== "string" || !(TOOL_MODES as string[]).includes(v)) continue;
-      if (t.risk === "money" && v === "decide") continue; // money always asks
+      if (t.risk === "money" && v === "decide" && !moneyLetsThrough(t.spec.name)) continue; // money asks unless the money rules cover it
       kip.setToolMode(t.spec.name, v as ToolMode, by);
     }
     return c.redirect("/rules?saved=1");
@@ -552,25 +600,55 @@ export function createServer(kip: Kip, opts: ServerOptions) {
   function pendingApprovals() {
     return all<ApprovalRow>(kip.db, "select * from approvals where status = 'pending' order by created_at");
   }
-  function approvalCard(a: ApprovalRow) {
+  /**
+   * What is in a spreadsheet row right now, for an approval card that changes
+   * it, so the owner sees "now" next to "after". Read once per approval through
+   * the same integration's read_spreadsheet (read-only), with a short wait;
+   * when it can't be read the card says so instead.
+   */
+  const rowsBefore = new Map<string, Record<string, string> | null>();
+  async function rowBefore(a: ApprovalRow, args: Record<string, unknown>): Promise<Record<string, string> | undefined> {
+    const cut = a.tool.lastIndexOf("__");
+    if (cut < 0 || a.tool.slice(cut + 2) !== "update_row" || typeof args.row !== "number") return undefined;
+    if (!rowsBefore.has(a.id)) {
+      const reader = kip.engine.tools.find((t) => t.spec.name === `${a.tool.slice(0, cut)}__read_spreadsheet` && t.risk === "read");
+      let got: Record<string, string> | null = null;
+      if (reader) {
+        try {
+          const text = await Promise.race([
+            reader.run({ file: args.file, ...(args.sheet ? { sheet: args.sheet } : {}), start_row: args.row, max_rows: 1 }, {} as ToolContext),
+            new Promise<string>((_, no) => setTimeout(() => no(new Error("timed out")), 3000).unref()),
+          ]);
+          got = parseRowText(text, args.row);
+        } catch { got = null; }
+      }
+      if (rowsBefore.size > 500) rowsBefore.clear();
+      rowsBefore.set(a.id, got);
+    }
+    return rowsBefore.get(a.id) ?? undefined;
+  }
+  const approvalCards = (rows: ApprovalRow[]) => Promise.all(rows.map(approvalCard));
+  async function approvalCard(a: ApprovalRow) {
     const r = kip.engine.getRun(a.run_id);
     const args = JSON.parse(a.args) as Record<string, unknown>;
-    const v = presentAction(a.tool, args, a.summary, { from: fromLine() });
+    const v = presentAction(a.tool, args, a.summary, { from: fromLine(), before: await rowBefore(a, args) });
     const edits = editableFields(args);
-    return html`<div class="card ask"><div class="ask-kind">${v.kind} · needs your OK</div>
-      <div class="ask-q"><b>${v.question}</b></div>
+    return html`<div class="card ask" role="group" aria-labelledby="ask-${a.id}"><div class="ask-kind">Needs your OK · ${v.kind}</div>
+      <h2 class="ask-q" id="ask-${a.id}">${v.question}</h2>
       <p class="ask-why"><b>Why Kip is asking:</b> ${a.reason}</p>
       ${v.email ? replyWithContext(v.email, draftContext(kip.db, r, v.email)) : ""}
+      ${v.changes?.length ? html`<div class="tbl"><table class="changes"><caption class="sr-only">What changes</caption><thead><tr><th scope="col"></th><th scope="col">Now</th><th scope="col">After you say yes</th></tr></thead><tbody>
+        ${v.changes.map((ch) => html`<tr><th scope="row">${ch.label}</th><td class="${ch.empty ? "muted" : ""}">${ch.now}</td><td><b>${ch.after}</b></td></tr>`)}</tbody></table></div>` : ""}
       ${v.details.length ? html`<dl class="facts">${v.details.map(([k, val]) => html`<dt>${k}</dt><dd>${val}</dd>`)}</dl>` : ""}
       ${v.where ? html`<p class="small muted">${v.where}</p>` : ""}
       <form method="post" action="/approvals/${a.id}"><input type="hidden" name="back" value="/runs/${a.run_id}">
-        ${edits.length ? html`<details class="change"><summary>Change something first</summary>
+        ${edits.length ? html`<details class="change"><summary>Edit before you say yes</summary>
           ${edits.map((f) => html`<label>${f.label}</label>${f.long ? html`<textarea name="edit_${f.key}">${f.value}</textarea>` : html`<input name="edit_${f.key}" value="${f.value}">`}`)}
           <p class="small muted">${v.email ? "You can use **bold** and lines starting with - for bullets. " : ""}Your changes are used when you press “${v.yes}”.</p></details>` : ""}
         <div class="ask-actions"><button class="btn go" name="decision" value="approve">${v.yes}</button>
         <button class="btn light" name="decision" value="deny">${v.no}</button>
         <input name="note" placeholder="Anything to tell Kip? (optional)" aria-label="Note for Kip"></div></form>
-      <div class="small muted ask-for">For: <a href="/runs/${a.run_id}">${r?.title ?? a.run_id}</a></div></div>`;
+      <div class="small muted ask-for">Part of: <a href="/runs/${a.run_id}">${r?.title ?? a.run_id}</a></div></div>`;
   }
   /** One email Kip wrote, with what you can do with it next. */
   function draftCard(o: OutboxRow, back: string) {
@@ -637,7 +715,7 @@ export function createServer(kip: Kip, opts: ServerOptions) {
     const t = e.at.slice(11, 19);
     switch (e.action) {
       case "run.started": return html`<div class="step"><span class="dot"></span><div>${t} Started on ${d.route === "local" ? "the local model" : String(d.model)}${(d.redacted as number) > 0 ? ` · ${d.redacted} private value(s) hidden from the AI` : ""}</div></div>`;
-      case "check": return html`<div class="step"><span class="dot ${d.decision}"></span><div>${t} <span class="mono">${d.tool}</span> · ${d.decision === "allow" ? "allowed" : d.decision === "ask" ? "held for a person" : "refused"} <span class="muted small">(${d.layer === "rules" ? "fixed rule" : d.layer === "logic" ? "your rule" : d.layer === "grounding" ? "recipient check" : d.layer === "reviewer" ? "Kip's reviewer" : "checker"}: ${d.reason}${d.quote ? `; owner said “${d.quote}”` : ""}${typeof d.ms === "number" && d.ms > 0 ? ` · ${d.ms} ms` : ""})</span></div></div>`;
+      case "check": return html`<div class="step"><span class="dot ${d.decision}"></span><div>${t} <span class="mono">${d.tool}</span> · ${d.decision === "allow" ? "allowed" : d.decision === "ask" ? "held for a person" : "refused"} <span class="muted small">(${d.layer === "rules" ? "fixed rule" : d.layer === "logic" ? "your rule" : d.layer === "grounding" ? "recipient check" : d.layer === "money" ? "money rules" : d.layer === "reviewer" ? "Kip's reviewer" : "checker"}: ${d.reason}${d.quote ? `; owner said “${d.quote}”` : ""}${typeof d.ms === "number" && d.ms > 0 ? ` · ${d.ms} ms` : ""})</span></div></div>`;
       case "tool.ran": return html`<div class="step"><span class="dot allow"></span><div>${t} Ran <span class="mono">${d.tool}</span> <span class="muted small">${d.ms} ms</span></div></div>`;
       case "tool.error": return html`<div class="step"><span class="dot block"></span><div>${t} <span class="mono">${d.tool}</span> failed: ${d.error}</div></div>`;
       case "approval.approved": case "approval.denied": return html`<div class="step"><span class="dot ${e.action.endsWith("approved") ? "allow" : "block"}"></span><div>${t} ${e.actor.replace("person:", "")} ${e.action.endsWith("approved") ? "approved" : "declined"} <span class="mono">${d.tool}</span>${d.note ? ` · “${d.note}”` : ""}</div></div>`;

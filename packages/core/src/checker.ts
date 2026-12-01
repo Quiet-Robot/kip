@@ -8,7 +8,8 @@
 // (see docs/ARCHITECTURE.md):
 //
 // 1. Fixed rules (code, not a model). Tool risk, the client's data rules and
-//    their policy settings. A model can never override these. Money always asks.
+//    their policy settings. A model can never override these. Money asks unless
+//    the money rules (2a) let a payment through.
 //    Sensitive data never leaves through an outside tool unless a rule allows it.
 //
 // 1b. Logic rules (code). The owner's own if-then rules, combined with
@@ -28,6 +29,19 @@
 //    their own, go through the record and detail checks too, and a
 //    calculation must use the owner's numbers (calc.ts). Drafts don't.
 //    This layer can only ask, never allow.
+//
+// 2a. The money rules (see money.ts; off by default). With them off, every
+//    payment asks a person. With them on, a payment the owner listed runs on
+//    its own only when every money check passes: under the limits and caps, a
+//    payee a person has paid before, the same bank details, and an amount
+//    with a source the owner controls. The owner's allow rules, the fast
+//    check and the reviewer never approve money. A payment the money rules
+//    allow still goes to the decision model once (policy.money.modelCheck),
+//    which can only hold it for a person, never allow anything more.
+//
+// Layers 1 to 2a are the policy engine: plain code, worked out before any
+// model is asked. No model can turn a policy-engine ask or refusal into an
+// allow; a model can only add a reason to ask.
 //
 // 2b. The fast check (optional, off by default; see fast.ts). A small yes/no
 //    model that settles only what it is very sure of; shadow mode logs only.
@@ -65,6 +79,7 @@ import { detailMismatch } from "./details.ts";
 import { calcMismatch } from "./calc.ts";
 import { actionText, fastSettings, type FastChecker, type FastSettings } from "./fast.ts";
 import { DEFAULT_ESCALATE_MODEL, MonthlyCount, routerSettings, type RouterSettings } from "./router.ts";
+import { decideMoney, moneySettings, paymentOf, type MoneySettings, type PaymentHistory } from "./money.ts";
 import { reviewerSettings, settle, type Review, type Reviewer, type ReviewerSettings, type ReviewRequest } from "./reviewer.ts";
 
 export interface Policy {
@@ -88,6 +103,8 @@ export interface Policy {
   fast?: Partial<FastSettings>;
   /** Which model answers when the decision model isn't sure, and how often (see router.ts). */
   router?: Partial<RouterSettings>;
+  /** The policy engine's money rules: which payments may run without a person (see money.ts). Off by default. */
+  money?: Partial<MoneySettings>;
 }
 
 export class PolicyError extends Error {}
@@ -138,7 +155,7 @@ export interface CheckInput {
 
 export interface Verdict {
   decision: "allow" | "ask" | "block";
-  layer: "rules" | "logic" | "grounding" | "checker" | "reviewer";
+  layer: "rules" | "logic" | "grounding" | "money" | "checker" | "reviewer";
   reason: string;
   quote?: string;
   confidence?: number;
@@ -153,6 +170,8 @@ export interface Verdict {
   escalated?: string;
   /** The fast check's answer, when it was asked (also in shadow mode, when it decided nothing). */
   fast?: { p: number; model: string; ms: number; shadow: boolean; detail?: "held" | "ok" } | { error: string; model: string; ms: number; shadow: boolean };
+  /** The money rule that let a payment run on its own, and what backed its amount. */
+  money?: { rule: string; evidence: string; bill?: string };
   /** The reviewer's assessment, when it looked at this action. */
   review?: Pick<Review, "outcome" | "risk" | "authorization" | "confidence" | "model" | "ms" | "reason"> & {
     /** Why code held it anyway, when the model said approve or deny. */
@@ -276,6 +295,10 @@ export class Checker {
   public fast: FastChecker | null = null;
   /** policy.router, checked. */
   public readonly routerSettings: RouterSettings;
+  /** policy.money, checked. */
+  public readonly moneySettings: MoneySettings;
+  /** Kip's own payment history and open bills (set by createKip). Without it, every payment asks. */
+  public payments: PaymentHistory | null = null;
   /** Stronger-model checks this month. */
   public readonly escalations = new MonthlyCount();
   /** The fast check failed: it isn't asked again before this time (ms since 1970). */
@@ -286,6 +309,7 @@ export class Checker {
     this.reviewerSettings = reviewerSettings(policy.reviewer);
     this.fastSettings = fastSettings(policy.fast);
     this.routerSettings = routerSettings(policy.router);
+    this.moneySettings = moneySettings(policy.money);
     this.base = structuredClone(policy);
     this.policy = structuredClone(policy);
   }
@@ -306,6 +330,21 @@ export class Checker {
         : { spec: { name: ex.tool, description: "", input_schema: { type: "object", properties: {} } }, risk, describe: () => ex.tool, run: async () => "" };
       return this.facts({ tool, args: ex.args ?? {}, realArgs: ex.args ?? {}, mode: ex.mode ?? "owner", ownerText: ex.ownerSaid ? [ex.ownerSaid] : [], route: "local", cloudAllowed: false });
     });
+  }
+
+  /**
+   * Every action named in policy.money.tools must be a money action: one that
+   * isn't stops Kip at startup. Returns the names Kip doesn't have (a typo, or
+   * an integration that didn't connect); those simply always ask.
+   */
+  checkMoneyTools(tools: Tool[]): string[] {
+    const missing: string[] = [];
+    for (const name of Object.keys(this.moneySettings.tools)) {
+      const t = tools.find((x) => x.spec.name === name);
+      if (!t) { missing.push(name); continue; }
+      if (t.risk !== "money") throw new PolicyError(`policy.money.tools: "${name}" isn't a money action (its kind is ${t.risk}); only money actions belong here`);
+    }
+    return missing;
   }
 
   /** Apply the owner's per-action choices from the Rules page. A choice replaces whatever the config said for that action. */
@@ -341,7 +380,16 @@ export class Checker {
         return { decision: "block", layer: "rules", reason: `This would send ${kinds} outside the business, which the data rules don't allow.` };
       }
     }
-    if (risk === "money") return { decision: "ask", layer: "rules", reason: "Anything involving money always needs a person." };
+    if (risk === "money") {
+      // The money rules may let a listed payment through later (layer 2a);
+      // everything else about money asks a person, as it always has.
+      const m = this.moneySettings;
+      if (!m.on || !m.tools[name]) return { decision: "ask", layer: "rules", reason: "Anything involving money always needs a person." };
+      if (this.policy.alwaysAsk.includes(name)) return { decision: "ask", layer: "rules", reason: "This business asked to approve this kind of action every time." };
+      if (input.mode === "background" && !m.backgroundMayPay) return { decision: "ask", layer: "rules", reason: "Scheduled work may not pay on its own." };
+      if (!input.ownerText.some((t) => t.trim())) return { decision: "ask", layer: "rules", reason: "Nobody asked for this in their own words." };
+      return null;
+    }
     if (this.policy.alwaysAsk.includes(name)) return { decision: "ask", layer: "rules", reason: "This business asked to approve this kind of action every time." };
     if (AUTO_RISKS.includes(risk) || this.policy.autoAllow.includes(name)) {
       return { decision: "allow", layer: "rules", reason: risk === "compute" ? "A calculation; nothing leaves the business." : `A ${risk} step; nothing leaves the business.` };
@@ -440,7 +488,29 @@ export class Checker {
       if (wrong) return { decision: "ask", layer: "grounding", reason: wrong };
     }
     if (fixed) return fixed; // read, draft or compute, or trusted by the owner
-    return this.grounding(input) ?? this.logicAllow(input);
+    const grounded = this.grounding(input);
+    if (grounded) return grounded;
+    // Owner allow rules never approve money; only the money rules can.
+    return input.tool.risk === "money" ? this.moneyRules(input) : this.logicAllow(input);
+  }
+
+  /**
+   * Writes a payment that ran into Kip's payment history. approvedBy is
+   * "person:<name>" for one a person approved, or "policy" for one the money
+   * rules let through. Only listed money actions are recorded.
+   */
+  recordPayment(input: { tool: Tool; args: Record<string, unknown>; runId: string; approvedBy: string; ok: boolean; verdict?: Verdict }) {
+    const t = this.moneySettings.tools[input.tool.spec.name];
+    if (input.tool.risk !== "money" || !t || !this.payments) return;
+    const p = paymentOf(input.args, t, this.moneySettings.currency);
+    this.payments.record(p, { tool: input.tool.spec.name, runId: input.runId, approvedBy: input.approvedBy, ok: input.ok, rule: input.verdict?.money?.rule, bill: input.verdict?.money?.bill });
+  }
+
+  /** Layer 2a: the money rules. Always settles a payment: allowed by a named rule, or a person decides. */
+  moneyRules(input: CheckInput): Verdict {
+    const a = decideMoney(this.moneySettings, { tool: input.tool.spec.name, args: input.realArgs, ownerText: input.ownerText, mode: input.mode }, this.payments);
+    if (!a.allow) return { decision: "ask", layer: "money", reason: a.reason };
+    return { decision: "allow", layer: "money", reason: a.reason, confidence: 1, money: { rule: a.rule, evidence: a.evidence, ...(a.bill ? { bill: a.bill } : {}) } };
   }
 
   /** Layer 2 for reads and calculations: why this one doesn't match the owner's words, or null. */
@@ -456,6 +526,7 @@ export class Checker {
 
   async check(input: CheckInput): Promise<Verdict> {
     const decided = this.decideByCode(input);
+    if (decided?.layer === "money" && decided.decision === "allow" && this.moneySettings.modelCheck) return this.secondLookAtPayment(input, decided);
     if (decided) return decided;
 
     // The fast check, when it's on: settles only what it is very sure of.
@@ -486,6 +557,17 @@ export class Checker {
     }
     const verdict = await this.checkWithModels(input);
     return fast ? this.withFast(verdict, await fast, false) : verdict;
+  }
+
+  /**
+   * The decision model's one look at a payment the money rules allowed. It can
+   * only hold it: any answer but a sure, quoted allow (unsure, down, slow or
+   * "ask") sends it to a person. The fast check and the reviewer never look.
+   */
+  private async secondLookAtPayment(input: CheckInput, allowed: Verdict): Promise<Verdict> {
+    const v = await this.ladder(input);
+    if (v.decision === "allow") return { ...allowed, checkerModel: v.checkerModel, quote: v.quote, ms: v.ms, ...(v.escalated ? { escalated: v.escalated } : {}) };
+    return { ...v, decision: "ask", layer: "checker", reason: `Your money rules would allow this, but the decision model held it: ${v.reason}`, money: allowed.money };
   }
 
   /** Data that must stay on this machine never goes to a fast check elsewhere. */
@@ -523,6 +605,13 @@ export class Checker {
 
   /** The decision model ladder, then the reviewer. */
   private async checkWithModels(input: CheckInput): Promise<Verdict> {
+    const verdict = await this.ladder(input);
+    if (verdict.decision === "ask" && input.tool.risk !== "money" && this.reviewer && this.reviewerSettings.on) return this.review(input, verdict, this.reviewer);
+    return verdict;
+  }
+
+  /** The decision model ladder. */
+  private async ladder(input: CheckInput): Promise<Verdict> {
 
     // The decider asks a small fast model first. An unsure answer goes up
     // the ladder once per step: on a local run to the cloud (only when this
@@ -546,9 +635,7 @@ export class Checker {
       ms += verdict.ms ?? 0;
       if (verdict.decision === "allow" || !verdict.unsure) break;
     }
-    verdict = { ...verdict!, ms, ...(escalated ? { escalated } : {}) };
-    if (verdict.decision === "ask" && this.reviewer && this.reviewerSettings.on) return this.review(input, verdict, this.reviewer);
-    return verdict;
+    return { ...verdict!, ms, ...(escalated ? { escalated } : {}) };
   }
 
   /** Layer 4: the reviewer's second look at an action the decision model held. */

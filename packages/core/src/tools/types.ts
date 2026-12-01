@@ -15,7 +15,8 @@ import type { SandboxRunner } from "../sandbox.ts";
  *             Checked against the owner's request; asks when not covered.
  *   outside   reaches someone or something outside (send an email, call a client's
  *             app). Checked against the owner's request; always asks in background work.
- *   money     moves money or signs something. Always asks, every time.
+ *   money     moves money or signs something. Asks every time, unless the owner
+ *             turned on the policy engine's money rules and every money check passes.
  */
 export type Risk = "read" | "draft" | "compute" | "change" | "outside" | "money";
 

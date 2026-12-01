@@ -28,3 +28,4 @@ export { recordMismatch, readMismatch, ownerFiles, nearMissNames, lookalikeFiles
 export { detailMismatch, ownerTimes, ownerDates, ownerAmounts } from "./details.ts";
 export { calcMismatch, ownerNumbers } from "./calc.ts";
 export { routerSettings, RouterError, MonthlyCount, DEFAULT_ROUTER, DEFAULT_ESCALATE_MODEL, type RouterSettings } from "./router.ts";
+export { decideMoney, moneySettings, paymentOf, payeeKey, periodStarts, PaymentHistory, MoneyError, DEFAULT_MONEY, type MoneySettings, type MoneyTool, type MoneyAnswer, type Payment, type PaymentRecord, type Bill } from "./money.ts";

@@ -335,7 +335,7 @@ export class Checker {
    * but turning apprentice mode off in kip.config.json.
    */
   apprenticeBlock(input: CheckInput): Verdict | null {
-    if (!this.apprentice?.refuses(input.tool.risk)) return null;
+    if (!this.apprentice?.refuses(input.tool)) return null;
     return { decision: "block", layer: "apprentice", reason: "Kip is in apprentice mode: it only looks things up for now. It noted what it would have done for the owner's daily review." };
   }
 

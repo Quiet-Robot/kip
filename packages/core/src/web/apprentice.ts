@@ -67,7 +67,7 @@ export function apprenticeRoutes(app: Hono, kip: Kip, render: Render, who: (c: C
     const msg = c.req.query("msg");
     return render(c, "Apprentice", "/apprentice", html`<h1>Apprentice</h1>
       <p class="lead">${a.on
-        ? "Kip is learning your business. It looks things up and works things out, but it doesn't draft, change, send or pay anything. It notes what it would have done, so you can tell it what's right."
+        ? "Kip is learning your business. It looks things up, works things out and writes drafts in the Outbox, but it doesn't change, send or pay anything. It notes what it would have done, so you can tell it what's right."
         : "Apprentice mode is off: Kip works normally. What it noted while it watched is kept below."}</p>
       ${msg ? html`<p class="pill done">${msg}</p>` : ""}
       <div class="card"><b>${s.logged} thing${s.logged === 1 ? "" : "s"} Kip would have done</b>${s.days ? html` over ${s.days} day${s.days === 1 ? "" : "s"}` : ""} · ${s.answered} answered · ${s.reads} lookups.

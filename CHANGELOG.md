@@ -6,7 +6,8 @@ All notable changes to Kip are listed here. Kip follows
 ## Unreleased
 
 - **Apprentice mode.** With `"apprentice": true` in `kip.config.json` (or
-  `KIP_APPRENTICE=1`), Kip only looks things up and calculates. The policy
+  `KIP_APPRENTICE=1`), Kip only looks things up, calculates and drafts in
+  its own Outbox (drafts can't be sent until it's off). The policy
   engine refuses everything else first, and Kip notes what it would have done.
   The new Apprentice page asks you a few questions a day about those actions
   and suggests a starter setup (action settings, payment rules, contacts,

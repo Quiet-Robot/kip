@@ -50,7 +50,7 @@ test("apprentice settings: off by default, on from config or KIP_APPRENTICE, and
   assert.equal(apprenticeSettings(true).on, true);
   assert.equal(apprenticeSettings(undefined, { KIP_APPRENTICE: "1" }).on, true);
   assert.equal(apprenticeSettings(false, { KIP_APPRENTICE: "1" }).on, true, ".env turns it on, like the other KIP_ settings");
-  assert.deepEqual(apprenticeSettings({ judge: "code" }), { on: true, judge: "code", questionsPerDay: 3, runs: ["read", "compute"] });
+  assert.deepEqual(apprenticeSettings({ judge: "code" }), { on: true, judge: "code", questionsPerDay: 3, runs: ["read", "compute"], internalDrafts: true });
   assert.throws(() => apprenticeSettings({ runs: ["read", "outside"] } as never), ApprenticeError);
   assert.throws(() => apprenticeSettings({ runs: ["draft"] } as never), ApprenticeError);
   assert.throws(() => apprenticeSettings({ judge: "maybe" } as never), ApprenticeError);
@@ -157,6 +157,28 @@ test("an approval held before apprentice mode was turned on can be declined but 
     assert.match(res.message, /apprentice mode/);
     assert.equal((await kip.engine.decide(ap.id, false, "Dana")).ok, true);
   } finally { await kip.close(); await fake.stop(); }
+});
+
+test("Kip's own Outbox draft is still written, but can't be sent; a plugin's draft, which can reach a real mailbox, is refused", async () => {
+  const mailboxDraft = defineTool({ risk: "draft", source: "gmail", spec: { name: "gmail__create_draft", description: "", input_schema: { type: "object", properties: {} } }, describe: () => "Draft in Gmail", run: async () => { throw new Error("must not run"); } });
+  const fake = await new FakeModel((r) => {
+    if (isChecker(r)) return [call("decide", { covered: true, quote: "draft a reply to sara@acme.test", confidence: 0.95, reason: "Asked for." })];
+    return turnNo(r) === 0 ? [call("draft_email", { to: "sara@acme.test", subject: "Re: quote", body: "Thanks Sara" }), call("gmail__create_draft", { to: "sara@acme.test" })] : [text("Drafted.")];
+  }).start();
+  const kip = await createKip({ business: { name: "Test Plumbing Co" }, models: { cloud: { baseURL: fake.url, apiKey: "test", model: "claude-opus-5-5" } }, apprentice: true }, { dbPath: ":memory:", extraTools: [mailboxDraft] });
+  try {
+    const r0 = await kip.engine.start({ jobId: "ask", input: { request: "draft a reply to sara@acme.test" }, wait: true });
+    assert.equal((await waitFor(kip, r0.id)).status, "done");
+    const draft = kip.db.prepare("select id, status from outbox").get() as { id: string; status: string };
+    assert.equal(draft.status, "draft", "the owner can read what Kip would have written");
+    assert.deepEqual(kip.apprentice.entries().map((e) => e.tool), ["gmail__create_draft"]);
+    const sent = await kip.engine.sendDraft(draft.id, "Dana");
+    assert.equal(sent.ok, false);
+    assert.match(sent.message, /apprentice mode/);
+    assert.equal((kip.db.prepare("select status from outbox").get() as { status: string }).status, "draft");
+  } finally { await kip.close(); await fake.stop(); }
+  // Turned off, Kip's own drafts are refused and noted like everything else.
+  assert.equal(new Apprentice(openDb(":memory:"), new Audit(openDb(":memory:")), apprenticeSettings({ internalDrafts: false })).refuses({ risk: "draft", source: "built-in", spec: { name: "draft_email", description: "", input_schema: { type: "object", properties: {} } } }), true);
 });
 
 // ---------------- questions and the report ----------------

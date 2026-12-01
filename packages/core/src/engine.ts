@@ -226,7 +226,7 @@ export class Engine {
       "- For a request that covers many things (every email in the inbox, every open invoice), first list them (list_documents with a folder, or the integration's list tool), then read and handle each one. Work in small steps: a few actions per step, and keep your thinking short. Don't stop until every item is handled.",
       "- Don't stop to say what you'll do next; do it. Your reply without a tool call is your last word on the job.",
       "- When you finish, reply with a short, plain summary for a busy owner: what you did, what's waiting for them, and anything you couldn't do. No jargon.",
-      this.o.apprentice?.on ? "- Kip is in apprentice mode while it learns this business: you can look things up and calculate, but every other action is refused and noted for the owner to review. That is expected. Don't retry a refused action or ask for it another way; carry on with the rest of the job, and in your summary say what you would have done." : "",
+      this.o.apprentice?.on ? "- Kip is in apprentice mode while it learns this business: you can look things up, calculate and write drafts in Kip's Outbox (they can't be sent yet), but every other action is refused and noted for the owner to review. That is expected. Don't retry a refused action or ask for it another way; carry on with the rest of the job, and in your summary say what you would have done." : "",
       r.mode === "background" ? "- This is scheduled or automatic work. Read and draft freely; anything that sends or changes records outside your standing instruction will wait for a person." : "",
       notes.length ? `\nThings the owner has told you to remember:\n${notes.map((n) => `- ${n.text}`).join("\n")}` : "",
       `\nThis job: ${job.name}.\n${job.instructions}`,
@@ -494,7 +494,7 @@ export class Engine {
     const job = this.job(r.job)!;
     const tool = this.toolsFor(job).find((t) => t.spec.name === a.tool);
     // Held before apprentice mode was turned on: it can be declined, but not run, while Kip only watches.
-    if (approve && tool && this.o.apprentice?.refuses(tool.risk)) return { ok: false, message: "Kip is in apprentice mode, so nothing but lookups can run. Turn apprentice mode off to approve this." };
+    if (approve && tool && this.o.apprentice?.refuses(tool)) return { ok: false, message: "Kip is in apprentice mode, so nothing but lookups can run. Turn apprentice mode off to approve this." };
 
     // "Change it": only text fields the action already had, and only real changes.
     const shown = JSON.parse(a.args) as Record<string, unknown>;

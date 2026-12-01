@@ -38,9 +38,19 @@ export interface ApprenticeSettings {
   questionsPerDay: number;
   /** Risk levels that still run in apprentice mode. Only "read" and "compute" may be listed. */
   runs: Risk[];
+  /**
+   * Kip's own email drafts (draft_email, kept in Kip's Outbox) still get
+   * written, so the owner can see what Kip would have said. They can't be
+   * sent while Kip is an apprentice. Drafts through a plugin, which can land
+   * in a real mailbox, are always refused.
+   */
+  internalDrafts: boolean;
 }
 
-export const DEFAULT_APPRENTICE: ApprenticeSettings = { on: false, judge: "full", questionsPerDay: 3, runs: ["read", "compute"] };
+export const DEFAULT_APPRENTICE: ApprenticeSettings = { on: false, judge: "full", questionsPerDay: 3, runs: ["read", "compute"], internalDrafts: true };
+
+/** Drafts that stay inside Kip's own database: the built-in email draft only. */
+const INTERNAL_DRAFTS = ["draft_email"];
 
 /** Risk levels that may ever run while Kip only watches: they change nothing and reach no one. */
 const SAFE_RISKS: Risk[] = ["read", "compute"];
@@ -56,6 +66,7 @@ export function apprenticeSettings(v: boolean | Partial<ApprenticeSettings> | un
   if (typeof s.on !== "boolean") throw new ApprenticeError("apprentice.on: true or false");
   if (s.judge !== "full" && s.judge !== "code") throw new ApprenticeError("apprentice.judge: \"full\" or \"code\"");
   if (!Number.isInteger(s.questionsPerDay) || s.questionsPerDay < 1 || s.questionsPerDay > 20) throw new ApprenticeError("apprentice.questionsPerDay: a whole number from 1 to 20");
+  if (typeof s.internalDrafts !== "boolean") throw new ApprenticeError("apprentice.internalDrafts: true or false");
   if (!Array.isArray(s.runs) || !s.runs.every((r) => SAFE_RISKS.includes(r))) throw new ApprenticeError("apprentice.runs: only \"read\" and \"compute\" can run while Kip is an apprentice");
   if (fromEnv) s.on = true;
   return s;
@@ -184,9 +195,12 @@ export class Apprentice {
 
   get on() { return this.settings.on; }
 
-  /** True when this risk level is refused while Kip only watches. */
-  refuses(risk: Risk) {
-    return this.settings.on && !this.settings.runs.includes(risk);
+  /** True when this action is refused while Kip only watches. */
+  refuses(tool: Pick<Tool, "risk" | "source" | "spec">) {
+    if (!this.settings.on || this.settings.runs.includes(tool.risk)) return false;
+    // Kip's own Outbox draft: written, never sent (sending is refused here too).
+    if (tool.risk === "draft" && this.settings.internalDrafts && (tool.source ?? "built-in") === "built-in" && INTERNAL_DRAFTS.includes(tool.spec.name)) return false;
+    return true;
   }
 
   /** Writes what Kip would have done with an action the apprentice block refused. */

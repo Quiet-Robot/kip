@@ -158,7 +158,7 @@ with the models above.
 ## Let Kip learn your business first
 
 Turn on **apprentice mode** (`"apprentice": true` in `kip.config.json`) and
-Kip only looks things up for a week or two. It notes what it would have done,
+Kip only looks things up and drafts in its Outbox for a week or two. It notes what it would have done,
 asks you a few one-tap questions a day ("I would have paid this invoice. Should
 I have asked?"), and then suggests a starter setup: which actions to turn off,
 known payees and payment limits, contacts, things to remember and documents to

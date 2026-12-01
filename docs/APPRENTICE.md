@@ -1,9 +1,10 @@
 # Apprentice mode
 
 Apprentice mode lets Kip learn a business before it does anything for it.
-For a week or two, Kip only looks things up and works things out. Everything
-else it would have done (a draft, a change to your records, a message, a
-payment) is refused and noted instead. Each day you answer a few one-tap
+For a week or two, Kip only looks things up, works things out and writes
+drafts in its own Outbox. Everything else it would have done (a change to your
+records, a message, a payment, a draft in your real mailbox) is refused and
+noted instead. Each day you answer a few one-tap
 questions about what it noted. Then Kip suggests a starter setup, and you
 approve what you want, one item at a time, before it goes live.
 
@@ -33,6 +34,7 @@ to change them:
 | `judge` | How Kip works out what it would have done. `"full"` runs the whole Kip Check on the side, the decision model included (a small AI cost per noted action). `"code"` asks no AI and notes only what the policy engine would decide. | `"full"` |
 | `questionsPerDay` | Questions on the Apprentice page each day, 1 to 20. | `3` |
 | `runs` | What may still run. Only `"read"` and `"compute"` are accepted. | both |
+| `internalDrafts` | Kip still writes email drafts in its own Outbox, so you can read what it would have said. They can't be sent while Kip is an apprentice. `false` refuses them too. | `true` |
 
 Give Kip read-only access to your systems while it watches: read-only
 accounts or API keys where the service offers them. Apprentice mode refuses
@@ -43,6 +45,9 @@ to refuse in the first place.
 
 * **Lookups and calculations run as usual.** Kip searches your documents, reads
   email and spreadsheets, and does the math, so it learns how the business works.
+* **Email drafts stay in Kip's Outbox.** You can read what Kip would have
+  written, but a draft can't be sent until apprentice mode is off. A draft
+  through a plugin, which could land in your real mailbox, is refused.
 * **Everything else is refused first.** The refusal is the very first rule of
   the policy engine, before your own allow rules, the actions you trust to run on
   their own, any AI model or any person. No approval card is shown, so nothing

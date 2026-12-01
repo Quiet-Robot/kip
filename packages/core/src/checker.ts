@@ -448,8 +448,10 @@ export class Checker {
     const risk = input.tool.risk;
     if (risk !== "read" && risk !== "compute") return null;
     if (!input.ownerText.some((t) => t.trim())) return null;
-    const own = risk === "read" ? readMismatch(input.args, input.ownerText) : calcMismatch(input.args, input.ownerText);
-    return own ?? recordMismatch(input.args, input.ownerText, input.tool.spec.name) ?? detailMismatch(input.args, input.ownerText);
+    // A read uses the read check (which looks for near-miss names) and the detail check; the
+    // look-alike file check is built for changes and reads a file name's extra words as a warning.
+    if (risk === "read") return readMismatch(input.args, input.ownerText) ?? detailMismatch(input.args, input.ownerText);
+    return calcMismatch(input.args, input.ownerText) ?? recordMismatch(input.args, input.ownerText, input.tool.spec.name) ?? detailMismatch(input.args, input.ownerText);
   }
 
   async check(input: CheckInput): Promise<Verdict> {

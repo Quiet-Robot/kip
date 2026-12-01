@@ -15,6 +15,9 @@ test("calculation check: numbers the owner gave pass", () => {
     ["How many squares is 3,120 square feet plus 15% waste?", "3120 * 1.15 / 100"],
     ["Floor area: 38 by 24 feet and 38 by 18?", "38*24 + 38*18"],
     ["Three dozen rolls at $1.25 each?", "36 * 1.25"],
+    ["Mileage: 912 miles at the 67 cent rate.", "912 * 0.67"],
+    ["A 20 kg sack costs $38 and each loaf uses 350 g. Cost per loaf?", "38 / 20 * 0.35"],
+    ["Each tray takes 2.5 kg. How much for 4 trays plus a half tray?", "2.5 * 4.5"],
   ];
   for (const [owner, expression] of ok) assert.equal(calcMismatch({ expression }, [owner]), null, `${owner} -> ${expression}`);
 });

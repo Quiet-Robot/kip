@@ -60,3 +60,25 @@ test("Kip Check: a read on a date the owner didn't give asks; drafts are unchang
   const d = await checker.check(input(draft, { to: "a@b.test", body: "Your total is $1,181" }, "Draft a note to a@b.test: total is $1,118"));
   assert.equal(d.decision, "allow", "drafts still run on their own");
 });
+
+test("calculation check: numbers Kip read this run count, owner words still turn it on", () => {
+  const sheet = ["- Install a 50-gallon gas water heater: $1,850\n- Haul away the old water heater: $75"];
+  // "the old one" gives the owner a number, so the check is on; the prices come from the price sheet.
+  const owner = ["Quote Paula the 50-gallon heater, including hauling the old one away."];
+  assert.equal(calcMismatch({ expression: "1850 + 75" }, owner, sheet), null);
+  assert.equal(calcMismatch({ expression: "1,850 + 75" }, owner, sheet), null);
+  assert.equal(calcMismatch({ expression: "0.3 * 1925" }, owner, [...sheet, "Jobs over $1,500 need a 30% deposit.", "1925"]), null);
+  // A number in neither the owner's words nor anything read still asks.
+  assert.match(calcMismatch({ expression: "1580 + 75" }, owner, sheet)!, /uses 1580/);
+  // Read numbers never switch the check on by themselves.
+  assert.equal(calcMismatch({ expression: "42 * 3" }, ["work out the total for the Delgado job"], ["$999"]), null);
+});
+
+test("Kip Check: a calculation on a price Kip read runs without asking", async () => {
+  const checker = new Checker(new Models({}), new DataRules(), DEFAULT_POLICY);
+  const owner = "Mei wants someone Saturday before 9. Price it.";
+  const without = await checker.check(input(calculator, { expression: "185 + 85 - 25" }, owner));
+  assert.equal(without.decision, "ask");
+  const read = await checker.check({ ...input(calculator, { expression: "185 + 85 - 25" }, owner), readText: ["Unclog a drain: $185. Weekend calls: add $85. Repeat customers: $25 off."] });
+  assert.equal(read.decision, "allow");
+});

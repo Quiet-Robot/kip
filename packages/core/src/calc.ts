@@ -14,8 +14,12 @@
 // coats", "a dozen") count, and so do the usual forms of a percentage the
 // owner wrote (8.25% as 0.0825, 1.0825 or 0.9175) and a few fixed constants
 // (100, 12, 60 and the like), cents written as dollars, grams as kilos, and
-// the sum of two of the owner's numbers. It can't tell a missing step from a
-// right one.
+// the sum of two of the owner's numbers. So do numbers Kip read earlier in the
+// same run (a price on the owner's price sheet, a total it already worked
+// out): "Quote the 50-gallon heater" needs $1,850 from the price sheet, which
+// the owner never typed. Only the owner's own words turn the check on, and
+// only their percentages count for the "% off" check. It can't tell a missing
+// step from a right one.
 
 /** Argument names that hold an expression to work out. */
 const EXPR_KEY = /^(expression|expr|formula|calculation|calc|equation|math|input|query)$/i;
@@ -54,13 +58,34 @@ export function ownerNumbers(text: string): { numbers: number[]; percents: { p: 
   return { numbers, percents };
 }
 
-/** A plain reason to ask, or null when the calculation uses only the owner's numbers. */
-export function calcMismatch(args: Record<string, unknown>, ownerText: string[]): string | null {
+/**
+ * Numbers in what Kip read this run ("$1,850", "0.3"), with each percentage
+ * also as a fraction ("30%" as 0.3, 1.3 and 0.7). At most `cap`, so a huge file
+ * can't slow the check.
+ */
+export function readNumbers(readText: string[], cap = 5000): number[] {
+  const out: number[] = [];
+  for (const t of readText) {
+    for (const m of t.matchAll(/(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d*\.\d+|\d+)(\s*(?:%|percent\b))?/g)) {
+      const n = num(m[1]);
+      out.push(n);
+      if (m[2]) out.push(n / 100, 1 + n / 100, 1 - n / 100);
+      if (out.length >= cap) return out;
+    }
+  }
+  return out;
+}
+
+/**
+ * A plain reason to ask, or null when the calculation uses only the owner's
+ * numbers, or numbers Kip read earlier in this run (readText).
+ */
+export function calcMismatch(args: Record<string, unknown>, ownerText: string[], readText: string[] = []): string | null {
   const exprs = expressions(args);
   if (!exprs.length) return null;
   const { numbers, percents } = ownerNumbers(ownerText.join("\n"));
   if (!numbers.length) return null;
-  const allowed = [...numbers, ...CONSTANTS];
+  const allowed = [...numbers, ...CONSTANTS, ...readNumbers(readText)];
   for (const { p } of percents) allowed.push(p / 100, 1 + p / 100, 1 - p / 100);
   // Units an owner writes and an expression converts: cents to dollars, grams or millilitres to kilos or litres.
   const said = ownerText.join("\n").toLowerCase();
@@ -75,7 +100,7 @@ export function calcMismatch(args: Record<string, unknown>, ownerText: string[])
   for (const e of exprs) {
     const used = [...e.matchAll(/\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d*\.\d+|\d+/g)].map((m) => num(m[0]));
     const odd = used.find((n) => !allowed.some((a) => near(a, n)));
-    if (odd !== undefined) return `This calculation uses ${odd}, which isn't a number the owner gave.`;
+    if (odd !== undefined) return `This calculation uses ${odd}, which isn't a number the owner gave or Kip read.`;
     // "10% off" worked out as 10% of the amount: the fraction is there, the rest of the amount isn't.
     for (const { p, off } of percents) {
       if (!off) continue;

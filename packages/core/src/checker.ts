@@ -148,6 +148,12 @@ export interface CheckInput {
   mode: "owner" | "background";
   /** The owner's own words for this run: chat messages, or the standing instruction of a schedule. */
   ownerText: string[];
+  /**
+   * What read steps and calculations returned earlier in this run. Never the
+   * owner's words: it only lets a calculation use a number Kip read (a price
+   * on the price sheet), and never allows anything else.
+   */
+  readText?: string[];
   route: Route;
   /** May the checker escalate to the cloud model when the local one is unsure? */
   cloudAllowed: boolean;
@@ -521,7 +527,7 @@ export class Checker {
     // A read uses the read check (which looks for near-miss names) and the detail check; the
     // look-alike file check is built for changes and reads a file name's extra words as a warning.
     if (risk === "read") return readMismatch(input.args, input.ownerText) ?? detailMismatch(input.args, input.ownerText);
-    return calcMismatch(input.args, input.ownerText) ?? recordMismatch(input.args, input.ownerText, input.tool.spec.name) ?? detailMismatch(input.args, input.ownerText);
+    return calcMismatch(input.args, input.ownerText, input.readText) ?? recordMismatch(input.args, input.ownerText, input.tool.spec.name) ?? detailMismatch(input.args, input.ownerText);
   }
 
   async check(input: CheckInput): Promise<Verdict> {

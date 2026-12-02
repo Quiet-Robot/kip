@@ -1258,3 +1258,24 @@ test("a reply that only says what it will do next is sent back to do it; 'let me
     assert.equal(k, 3);
   } finally { await kip.close(); await fake.stop(); }
 });
+
+test("readResults: only read and calculation results, not errors or other steps", async () => {
+  const { readResults } = await import("../src/engine.ts");
+  const t = (name: string, risk: "read" | "compute" | "draft") => defineTool({ risk, spec: { name, description: "", input_schema: { type: "object", properties: {} } }, describe: () => name, run: async () => "" });
+  const tools = [t("read_document", "read"), t("calculate", "compute"), t("draft_email", "draft")];
+  const messages = [
+    { role: "assistant" as const, content: [
+      { type: "tool_use" as const, id: "a", name: "read_document", input: {} },
+      { type: "tool_use" as const, id: "b", name: "draft_email", input: {} },
+      { type: "tool_use" as const, id: "c", name: "calculate", input: {} },
+      { type: "tool_use" as const, id: "d", name: "read_document", input: {} },
+    ] },
+    { role: "user" as const, content: [
+      { type: "tool_result" as const, tool_use_id: "a", content: "Price: $1,850" },
+      { type: "tool_result" as const, tool_use_id: "b", content: "Drafted: $9,999" },
+      { type: "tool_result" as const, tool_use_id: "c", content: [{ type: "text" as const, text: "1925" }] },
+      { type: "tool_result" as const, tool_use_id: "d", content: "No such file 4040", is_error: true },
+    ] },
+  ];
+  assert.deepEqual(readResults(messages, tools), ["Price: $1,850", "1925"]);
+});

@@ -96,6 +96,30 @@ const afterCutOff = (messages: Anthropic.MessageParam[]) => {
 const hashArgs = (a: unknown) => createHash("sha256").update(JSON.stringify(a)).digest("hex");
 
 /**
+ * What read steps and calculations returned so far in this run, for the
+ * calculation check: a price Kip read from the price sheet may then be used in
+ * a sum. Errors and other kinds of steps don't count.
+ */
+export function readResults(messages: Anthropic.MessageParam[], tools: Tool[]): string[] {
+  const risk = new Map(tools.map((t) => [t.spec.name, t.risk]));
+  const kinds = new Map<string, string | undefined>();
+  const out: string[] = [];
+  for (const m of messages) {
+    if (typeof m.content === "string") continue;
+    for (const b of m.content) {
+      if (b.type === "tool_use") kinds.set(b.id, risk.get(b.name));
+      else if (b.type === "tool_result" && !b.is_error) {
+        const k = kinds.get(b.tool_use_id);
+        if (k !== "read" && k !== "compute") continue;
+        if (typeof b.content === "string") out.push(b.content);
+        else for (const c of b.content ?? []) if (c.type === "text") out.push(c.text);
+      }
+    }
+  }
+  return out;
+}
+
+/**
  * Outside content is handed to the model inside <untrusted_data>. Text that
  * contains that tag itself could pretend to close the block and speak as the
  * owner, so the tag is broken wherever outside text carries it.
@@ -317,6 +341,7 @@ export class Engine {
 
     const ownerText = JSON.parse(r.owner_text) as string[];
     const redactions = JSON.parse(r.redactions) as Record<string, string>;
+    const readText = readResults(messages, tools);
     const pending: PendingCall[] = [];
     // Every action of the turn is checked at once, so several actions cost
     // about as long as the slowest one. They still run one by one, in order.
@@ -326,7 +351,7 @@ export class Engine {
       const tool = tools.find((t) => t.spec.name === call.name);
       if (!tool) return { call, args, tool, realArgs: args, verdict: null };
       const realArgs = DataRules.restore(args, redactions) as Record<string, unknown>;
-      const verdict = await this.o.checker.check({ tool, args, realArgs, mode: r.mode, ownerText, route: r.route, cloudAllowed: r.route === "cloud" });
+      const verdict = await this.o.checker.check({ tool, args, realArgs, mode: r.mode, ownerText, readText, route: r.route, cloudAllowed: r.route === "cloud" });
       return { call, args, tool, realArgs, verdict };
     }));
     for (const { call, args, tool, realArgs, verdict } of checked) {

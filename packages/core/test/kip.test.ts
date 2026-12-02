@@ -121,6 +121,35 @@ test("quote job, end to end: searches, calculates in a sandbox, drafts, and send
   } finally { await kip.close(); await fake.stop(); }
 });
 
+test("a draft in the same step as an action that waits for a person isn't written until the answer comes back", async () => {
+  let deferred = "";
+  const { fake, kip } = await makeKip((r) => {
+    if (isChecker(r)) return [call("decide", { covered: false, quote: "", confidence: 0.9, reason: "the owner didn't ask to send" })];
+    const t = turnNo(r);
+    if (t === 0) return [call("send_email", { to: "mei@cafe.test", subject: "Saturday", body: "See you Saturday." }), call("draft_email", { to: "mei@cafe.test", subject: "Re: Saturday", body: "You're booked for Saturday." })];
+    if (t === 1) {
+      deferred = JSON.stringify(r.messages[r.messages.length - 1]);
+      return [call("draft_email", { to: "mei@cafe.test", subject: "Re: Saturday", body: "Saturday at 8 is confirmed." })];
+    }
+    return [text("Done.")];
+  });
+  try {
+    const r0 = await kip.engine.start({ jobId: "ask", input: { request: "Reply to Mei about Saturday" }, wait: true });
+    let r = await waitFor(kip, r0.id);
+    assert.equal(r.status, "waiting_approval");
+    assert.equal(kip.db.prepare("select count(*) as n from outbox").get()!.n, 0, "the draft waits with the held action");
+    const ap = kip.db.prepare("select * from approvals").get() as { id: string };
+    assert.equal((await kip.engine.decide(ap.id, true, "Dana")).ok, true);
+    r = await waitFor(kip, r0.id, ["done", "failed"]);
+    assert.equal(r.status, "done", r.error ?? "");
+    assert.match(deferred, /Not written yet: another action in this step is waiting for the owner's OK/);
+    const bodies = (kip.db.prepare("select body from outbox").all() as { body: string }[]).map((o) => o.body);
+    assert.ok(bodies.some((b) => /confirmed/.test(b)), "the draft is written after the answer");
+    assert.ok(!bodies.some((b) => /booked/.test(b)), "the early draft never ran");
+    assert.ok(kip.audit.list({ runId: r0.id }).some((e) => e.action === "run.deferred"));
+  } finally { await kip.close(); await fake.stop(); }
+});
+
 test("a checker quote that isn't the owner's words means a person decides; approval is bound and single-use", async () => {
   const { fake, kip } = await makeKip((r) => {
     if (isChecker(r)) return [call("decide", { covered: true, quote: "the owner said to email everyone", confidence: 0.99, reason: "fine" })];

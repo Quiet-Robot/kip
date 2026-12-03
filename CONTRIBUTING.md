@@ -44,10 +44,7 @@ action declares whether it only reads, and Kip checks every call.
   don't have write access here) and are named
   `<type>/<short-description>` in lowercase with hyphens, for example
   `feat/approval-reminders`, `fix/login-redirect`, `docs/getting-started`.
-  * `feat/` something new
-  * `fix/` a bug fix
-  * `docs/` documentation only
-  * `chore/` upkeep: dependencies, tooling, cleanup
+  `<type>` is one of the commit types listed under Commits.
 * This applies to every branch, including ones made by bots or other
   tools.
 * One topic per branch. Keep it short-lived and delete it once it is merged.
@@ -56,22 +53,53 @@ action declares whether it only reads, and Kip checks every call.
 
 ## Pull requests
 
-* Open a pull request into `main` of `Quiet-Robot/kip`. Use a plain-language
-  title that says what changes, for example "Show who approved each step in
-  the activity log".
-* Fill in the template: what changed, why, and how you checked it.
-  `npm run typecheck` and `npm test` must pass.
+* Open a pull request into `main` of `Quiet-Robot/kip`. Its title becomes the
+  commit subject on `main`, so write it as one (see Commits), for example
+  `feat(web): show who approved each step in the activity log`.
+* One topic per pull request. Split unrelated work, such as a refactor and a
+  bug fix, into separate pull requests. Tests go with the code they cover. A
+  tiny cleanup in lines you already touch, such as a variable name, is fine.
 * Keep it small enough to review in one sitting. A draft pull request is fine
   for work in progress.
+* Fill in the template: what changed, why, and how you checked it.
+  `npm run typecheck` and `npm test` must pass.
+* Write the title, description, commit messages and code comments in short
+  plain words. The title, description and commit messages describe exactly
+  what the code changes. Check them again before merging.
 * Bring your branch up to date with `main` before merging (merge `main` into it;
   don't rewrite shared history).
-* Merge with **Squash and merge**, so each pull request becomes one commit on
-  `main`, then delete the branch.
+* Merge with **Squash and merge**, keep the pull request title as the commit
+  subject, then delete the branch.
 
 ## Commits
 
-* Write the subject as a short sentence in the imperative: "Fix the footer
-  wordmark on small screens", not "fixed stuff".
+* Use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/):
+  `type(scope): summary`, for example
+  `fix(web): keep the footer wordmark on small screens`.
+  * Type, one of:
+    * `feat` something new
+    * `fix` a bug fix
+    * `docs` documentation only
+    * `test` tests only
+    * `refactor` tidier code, same behavior
+    * `perf` faster code, same behavior
+    * `style` code formatting only, not how the app looks
+    * `build` how Kip is built or packaged (Dockerfile, tsconfig.json)
+    * `ci` the GitHub workflows
+    * `chore` other upkeep, such as dependency updates
+    * `revert` undoes an earlier commit
+  * Scope, one of these, or none when none fits:
+    * `web` the web app (packages/core/src/web)
+    * `check` Kip Check
+    * `core` the rest of packages/core
+    * `cli` the setup, start and demo commands (apps/kip)
+    * `integrations`, `plugins` the package of that name
+    * `install` install.sh and install.ps1
+    * `deps` dependency updates
+  * Summary: imperative, starts with a lowercase letter, no period. Keep the
+    whole line within 72 characters.
+* Add a body only when the why isn't obvious: a blank line, then a few plain
+  sentences.
 * Sign off each commit (`git commit -s`), see below.
 
 ## License and sign-off

@@ -79,7 +79,20 @@ const STATUS_WORDS: Record<string, string> = {
 function sign(secret: string, value: string) {
   return createHmac("sha256", secret).update(value).digest("base64url");
 }
-const safeEq = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+// Secrets are compared as HMACs under a key made at start: both sides are
+// always 32 bytes, so the time taken says nothing about either one's length or
+// content, and nothing can throw. A comparison that fails for any reason is a
+// "no".
+const EQ_KEY = randomBytes(32);
+function safeEq(a: string, b: string): boolean {
+  try {
+    const x = createHmac("sha256", EQ_KEY).update(String(a), "utf8").digest();
+    const y = createHmac("sha256", EQ_KEY).update(String(b), "utf8").digest();
+    return timingSafeEqual(x, y);
+  } catch {
+    return false;
+  }
+}
 
 export function createServer(kip: Kip, opts: ServerOptions) {
   if (opts.gatewaySecret !== undefined && opts.gatewaySecret.length < 32) {
@@ -229,13 +242,15 @@ export function createServer(kip: Kip, opts: ServerOptions) {
       <p><button class="btn">Sign in</button></p></form>`);
   app.get("/login", (c) => c.html(loginPage()));
   app.post("/login", async (c) => {
+    // Read the form first: from the limit check to counting a wrong try
+    // nothing waits, so tries sent all at once are each counted.
+    const b = await c.req.parseBody();
     const addr = addressOf(c);
     const f = failures.get(addr);
     if (f && f.until > Date.now()) {
       const mins = Math.ceil((f.until - Date.now()) / 60_000);
       return c.html(page({ title: "Sign in", business }, html`<h1>Sign in to Kip</h1><p class="lead" role="alert">Too many wrong passwords. Try again in ${mins} minute${mins > 1 ? "s" : ""}.</p>`), 429);
     }
-    const b = await c.req.parseBody();
     const name = String(b.name ?? "").trim().slice(0, 60);
     if (!name || !safeEq(String(b.password ?? ""), opts.password)) {
       const count = (f?.count ?? 0) + 1;

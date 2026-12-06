@@ -5,6 +5,11 @@ All notable changes to Kip are listed here. Kip follows
 
 ## Unreleased
 
+- **Sign-in checks always answer "no" to a wrong guess.** The office
+  password, API token, session cookie, gateway signature and webhook token
+  are now compared in a way that can't fail, so some wrong guesses no longer
+  get an error page instead of a refusal. Every wrong password counts toward
+  the wrong-password limit and is logged, including many sent at once.
 - **Reads and calculations are checked before they run.** They still need no
   model, but the record and detail checks now look at them: a read of a
   look-alike client's record, or of a date or amount you didn't give, asks

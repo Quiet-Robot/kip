@@ -490,6 +490,46 @@ test("web app: password guessing is slowed down, and pages carry security header
   } finally { await kip.close(); }
 });
 
+test("web app: a wrong guess with other characters is refused like any wrong guess", async () => {
+  const { fake, kip } = await makeKip(() => [text("ok")]);
+  try {
+    const password = "correct horse";
+    const token = "t".repeat(32);
+    const gatewaySecret = "g".repeat(40);
+    const app = createServer(kip, { password, apiToken: token, gatewaySecret });
+    // Same number of characters as the real value, more bytes.
+    const odd = (n: number) => "é".repeat(n);
+    const login = (pw: string) => app.request("/login", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: `name=Dana&password=${encodeURIComponent(pw)}` });
+
+    // The API answers the same for any wrong token.
+    assert.equal((await app.request("/api/jobs", { headers: { authorization: `Bearer ${"x".repeat(32)}` } })).status, 401);
+    assert.equal((await app.request("/api/jobs", { headers: { authorization: `Bearer ${odd(32)}` } })).status, 401);
+    // A forged session cookie or gateway signature just isn't signed in.
+    const exp = String(Date.now() + 60_000);
+    assert.equal((await app.request("/", { headers: { cookie: `kip_session=RGFuYQ.${exp}.${odd(43)}` } })).headers.get("location"), "/login");
+    const user64 = Buffer.from("Dana").toString("base64url");
+    assert.equal((await app.request("/", { headers: { "x-kip-gateway-user": user64, "x-kip-gateway-ts": String(Date.now()), "x-kip-gateway-sig": odd(43) } })).headers.get("location"), "/login");
+    // A webhook with the wrong token is not found.
+    assert.equal((await app.request(`/hooks/ask/${encodeURIComponent(odd(32))}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status, 404);
+
+    // Each wrong password counts toward the limit and is logged.
+    for (let i = 0; i < 5; i++) assert.equal((await login(odd(password.length))).status, 401);
+    assert.equal(kip.audit.list({}).filter((e) => e.action === "person.sign_in_failed").length, 5);
+    assert.equal((await login(password)).status, 429, "even the right password waits after 5 wrong tries");
+  } finally { await kip.close(); await fake.stop(); }
+});
+
+test("web app: wrong passwords sent all at once still count toward the limit", async () => {
+  const kip = await createKip({ business: { name: "X" }, models: {} }, { dbPath: ":memory:" });
+  try {
+    const app = createServer(kip, { password: "correct horse" });
+    const login = (pw: string) => app.request("/login", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: `name=Dana&password=${encodeURIComponent(pw)}` });
+    const statuses = (await Promise.all(Array.from({ length: 20 }, (_, i) => login(`wrong ${i}`)))).map((r) => r.status);
+    assert.equal(statuses.filter((s) => s === 401).length, 5, "only 5 tries are checked");
+    assert.equal(statuses.filter((s) => s === 429).length, 15);
+  } finally { await kip.close(); }
+});
+
 test("documents: PDFs and Word files are searchable alongside text files", async () => {
   const { indexFolder } = await import("../src/index.ts");
   const { copyFileSync } = await import("node:fs");

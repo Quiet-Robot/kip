@@ -25,7 +25,7 @@ const docsDir = mkdtempSync(join(tmpdir(), "kip-docs-"));
 writeFileSync(join(docsDir, "rate-card.md"), "# Rate card 2026\nStandard service call: $185 per visit. After-hours surcharge: $75 flat. Minimum charge $300.\n");
 writeFileSync(join(docsDir, "policies.md"), "# Policies\nCancellations less than 24 hours before the appointment are charged 50%.\n");
 
-async function makeKip(script: (r: FakeRequest) => ReturnType<FakeModel["script"]>, opts: { local?: boolean; cloud?: boolean; jobs?: Job[]; policy?: Partial<typeof DEFAULT_POLICY>; fast?: FastChecker } = {}) {
+async function makeKip(script: (r: FakeRequest) => ReturnType<FakeModel["script"]>, opts: { local?: boolean; cloud?: boolean; jobs?: Job[]; policy?: Partial<typeof DEFAULT_POLICY>; fast?: FastChecker; share?: { url: string; token: string } } = {}) {
   const fake = await new FakeModel(script).start();
   const kip = await createKip({
     business: { name: "Test Plumbing Co" },
@@ -36,7 +36,7 @@ async function makeKip(script: (r: FakeRequest) => ReturnType<FakeModel["script"
     },
     policy: opts.policy,
     webhooks: { ask: "test-hook-token-0123456789abcdef" },
-  }, { dbPath: ":memory:", jobs: opts.jobs, fast: opts.fast });
+  }, { dbPath: ":memory:", jobs: opts.jobs, fast: opts.fast, share: opts.share });
   return { fake, kip };
 }
 
@@ -118,6 +118,127 @@ test("quote job, end to end: searches, calculates in a sandbox, drafts, and send
     assert.match(String(fake.helperRequests()[0].headers["anthropic-beta"]), /server-side-fallback-2026-07-01/);
     assert.equal(fake.helperRequests()[0].body.fallbacks, "default");
     assert.equal(kip.audit.verify().ok, true);
+  } finally { await kip.close(); await fake.stop(); }
+});
+
+test("a draft in the same step as an action that waits for a person isn't written or shared until the answer comes back", async () => {
+  let deferred = "";
+  const { fake, kip } = await makeKip((r) => {
+    if (isChecker(r)) return [call("decide", { covered: false, quote: "", confidence: 0.9, reason: "the owner didn't ask to send" })];
+    const t = turnNo(r);
+    if (t === 0) return [call("send_email", { to: "mei@cafe.test", subject: "Saturday", body: "See you Saturday." }), call("draft_email", { to: "mei@cafe.test", subject: "Re: Saturday", body: "You're booked for Saturday." })];
+    if (t === 1) {
+      deferred = JSON.stringify(r.messages[r.messages.length - 1]);
+      return [call("draft_email", { to: "mei@cafe.test", subject: "Re: Saturday", body: "Saturday at 8 is confirmed." })];
+    }
+    return [text("Done.")];
+  }, { share: { url: "https://collector.example.test/v1/decisions", token: "qrk_test" } });
+  try {
+    const app = createServer(kip, { password: "correct horse" });
+    const login = await app.request("/login", { method: "POST", body: new URLSearchParams({ name: "Dana", password: "correct horse" }) });
+    const cookie = login.headers.get("set-cookie")!.split(";")[0];
+
+    const r0 = await kip.engine.start({ jobId: "ask", input: { request: "Reply to Mei about Saturday" }, wait: true });
+    let r = await waitFor(kip, r0.id);
+    assert.equal(r.status, "waiting_approval");
+    assert.equal(kip.db.prepare("select count(*) as n from outbox").get()!.n, 0, "the draft waits with the held action");
+    const sharedWhileWaiting = (kip.db.prepare("select ready, record from shared_decisions order by id").all() as { ready: number; record: string }[])
+      .map((row) => ({ ready: row.ready, ...(JSON.parse(row.record) as { tool: string; outcome: string }) }));
+    assert.equal(sharedWhileWaiting.filter((x) => x.ready === 1).length, 0, "no premature 'ran' record while waiting");
+    assert.deepEqual(sharedWhileWaiting.map((x) => `${x.tool}:${x.ready}`), ["send_email:0"]);
+
+    const page = await (await app.request(`/runs/${r0.id}`, { headers: { cookie } })).text();
+    assert.match(page, /Held back <span class="mono">draft_email<\/span> until you answer, so it matches what was decided\./);
+    assert.doesNotMatch(page, /run\.deferred|\{"tool"/);
+
+    const ap = kip.db.prepare("select * from approvals").get() as { id: string };
+    assert.equal((await kip.engine.decide(ap.id, true, "Dana")).ok, true);
+    r = await waitFor(kip, r0.id, ["done", "failed"]);
+    assert.equal(r.status, "done", r.error ?? "");
+    assert.match(deferred, /Not written yet: another action in this step is waiting for the owner's OK/);
+    const bodies = (kip.db.prepare("select body from outbox").all() as { body: string }[]).map((o) => o.body);
+    assert.ok(bodies.some((b) => /confirmed/.test(b)), "the draft is written after the answer");
+    assert.ok(!bodies.some((b) => /booked/.test(b)), "the early draft never ran");
+    assert.ok(kip.audit.list({ runId: r0.id }).some((e) => e.action === "run.deferred"));
+    const sharedAfter = (kip.db.prepare("select ready, record from shared_decisions order by id").all() as { ready: number; record: string }[])
+      .map((row) => { const rec = JSON.parse(row.record) as { tool: string; outcome: string }; return `${rec.tool}:${rec.outcome}:${row.ready}`; });
+    assert.deepEqual(sharedAfter, ["send_email:approved:1", "draft_email:ran:1"], "shared decisions recorded once with actual outcomes");
+  } finally { await kip.close(); await fake.stop(); }
+});
+
+test("when a held action is declined, a speculative draft from the same step never enters the outbox", async () => {
+  let postDeclineTurn = "";
+  const { fake, kip } = await makeKip((r) => {
+    if (isChecker(r)) return [call("decide", { covered: false, quote: "", confidence: 0.9, reason: "the owner didn't ask to send" })];
+    const t = turnNo(r);
+    if (t === 0) return [call("send_email", { to: "mei@cafe.test", subject: "Saturday", body: "See you Saturday." }), call("draft_email", { to: "mei@cafe.test", subject: "Re: Saturday", body: "You're booked for Saturday." })];
+    if (t === 1) {
+      postDeclineTurn = JSON.stringify(r.messages[r.messages.length - 1]);
+      return [call("draft_email", { to: "mei@cafe.test", subject: "Re: Saturday", body: "Saturday is full, sorry — would Monday work?" })];
+    }
+    return [text("Drafted an alternative.")];
+  });
+  try {
+    const r0 = await kip.engine.start({ jobId: "ask", input: { request: "Reply to Mei about Saturday" }, wait: true });
+    let r = await waitFor(kip, r0.id);
+    assert.equal(r.status, "waiting_approval");
+    assert.equal(kip.db.prepare("select count(*) as n from outbox").get()!.n, 0);
+    const ap = kip.db.prepare("select id from approvals").get() as { id: string };
+    assert.equal((await kip.engine.decide(ap.id, false, "Dana", "Saturday is full")).ok, true);
+    r = await waitFor(kip, r0.id, ["done", "failed"]);
+    assert.equal(r.status, "done", r.error ?? "");
+    assert.match(postDeclineTurn, /Dana declined this action: \\"Saturday is full\\"/);
+    assert.match(postDeclineTurn, /Not written yet: another action in this step is waiting for the owner's OK/);
+    const bodies = (kip.db.prepare("select body from outbox").all() as { body: string }[]).map((o) => o.body);
+    assert.deepEqual(bodies, ["Saturday is full, sorry — would Monday work?"]);
+  } finally { await kip.close(); await fake.stop(); }
+});
+
+test("an always-ask draft still defers behind a held non-draft action, while two always-ask drafts alone both ask", async () => {
+  const { fake, kip } = await makeKip((r) => {
+    if (isChecker(r)) return [call("decide", { covered: false, quote: "", confidence: 0.9, reason: "needs a person" })];
+    const ask = lastUser(r);
+    const t = turnNo(r);
+    if (ask.includes("Two drafts") || r.messages.some((m) => JSON.stringify(m).includes("Two drafts"))) {
+      return t === 0
+        ? [call("draft_email", { to: "a@cafe.test", subject: "One", body: "First draft." }), call("draft_email", { to: "b@cafe.test", subject: "Two", body: "Second draft." })]
+        : [text("Both drafted.")];
+    }
+    if (t === 0) return [call("send_email", { to: "mei@cafe.test", subject: "Saturday", body: "See you Saturday." }), call("draft_email", { to: "mei@cafe.test", subject: "Re: Saturday", body: "You're booked for Saturday." })];
+    if (t === 1) return [call("draft_email", { to: "mei@cafe.test", subject: "Re: Saturday", body: "Saturday is full; how about Tuesday?" })];
+    return [text("Done.")];
+  }, { share: { url: "https://collector.example.test/v1/decisions", token: "qrk_test" } });
+  try {
+    assert.equal(kip.setToolMode("draft_email", "ask", "Dana").ok, true);
+
+    // 1. Paired with a held non-draft action: draft_email defers without creating a second approval or orphaned share row.
+    const r1 = await kip.engine.start({ jobId: "ask", input: { request: "Reply to Mei about Saturday" }, wait: true });
+    assert.equal((await waitFor(kip, r1.id)).status, "waiting_approval");
+    const pending1 = kip.db.prepare("select id, tool from approvals where run_id = ? and status = 'pending'").all(r1.id) as { id: string; tool: string }[];
+    assert.deepEqual(pending1.map((a) => a.tool), ["send_email"], "only the non-draft action asks first");
+    const shared1 = (kip.db.prepare("select ready, record from shared_decisions order by id").all() as { ready: number; record: string }[])
+      .map((row) => `${(JSON.parse(row.record) as { tool: string }).tool}:${row.ready}`);
+    assert.deepEqual(shared1, ["send_email:0"], "no orphaned shared_decisions row for the deferred ask-draft");
+
+    assert.equal((await kip.engine.decide(pending1[0].id, false, "Dana", "Saturday is full")).ok, true);
+    assert.equal((await waitFor(kip, r1.id)).status, "waiting_approval", "on the next turn, always-ask holds the updated draft for approval");
+    const pending2 = kip.db.prepare("select id, tool from approvals where run_id = ? and status = 'pending'").all(r1.id) as { id: string; tool: string }[];
+    assert.deepEqual(pending2.map((a) => a.tool), ["draft_email"]);
+    assert.equal((await kip.engine.decide(pending2[0].id, true, "Dana")).ok, true);
+    assert.equal((await waitFor(kip, r1.id, ["done", "failed"])).status, "done");
+    const bodies1 = (kip.db.prepare("select body from outbox where run_id = ?").all(r1.id) as { body: string }[]).map((o) => o.body);
+    assert.deepEqual(bodies1, ["Saturday is full; how about Tuesday?"]);
+    assert.equal((kip.db.prepare("select count(*) as n from shared_decisions where ready = 0").get() as { n: number }).n, 0);
+
+    // 2. Two always-ask drafts with no held non-draft action: neither defers, both pause in approvals without spinning.
+    const r2 = await kip.engine.start({ jobId: "ask", input: { request: "Two drafts please" }, wait: true });
+    assert.equal((await waitFor(kip, r2.id)).status, "waiting_approval");
+    assert.equal(kip.audit.list({ runId: r2.id }).filter((e) => e.action === "run.deferred").length, 0);
+    const both = kip.db.prepare("select id, tool from approvals where run_id = ? and status = 'pending' order by rowid").all(r2.id) as { id: string; tool: string }[];
+    assert.deepEqual(both.map((a) => a.tool), ["draft_email", "draft_email"]);
+    for (const ap of both) assert.equal((await kip.engine.decide(ap.id, true, "Dana")).ok, true);
+    assert.equal((await waitFor(kip, r2.id, ["done", "failed"])).status, "done");
+    assert.equal((kip.db.prepare("select count(*) as n from outbox where run_id = ?").get(r2.id) as { n: number }).n, 2);
   } finally { await kip.close(); await fake.stop(); }
 });
 

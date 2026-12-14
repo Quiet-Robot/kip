@@ -354,6 +354,13 @@ export class Engine {
       const verdict = await this.o.checker.check({ tool, args, realArgs, mode: r.mode, ownerText, readText, route: r.route, cloudAllowed: r.route === "cloud" });
       return { call, args, tool, realArgs, verdict };
     }));
+    // A draft written in the same step as an action that waits for a person
+    // can only guess the answer (a reply that says "booked" while the booking
+    // waits). Hold it back before logging or sharing a check for it, including
+    // an always-ask draft when a non-draft action waits; the model writes it
+    // again once the answer is in.
+    const held = checked.some((c) => c.verdict?.decision === "ask");
+    const nonDraftHeld = checked.some((c) => c.verdict?.decision === "ask" && c.tool?.risk !== "draft");
     for (const { call, args, tool, realArgs, verdict } of checked) {
       if (call === truncated) {
         this.o.audit.log("run.nudged", { why: "cut off", tool: call.name }, { runId: r.id });
@@ -363,6 +370,12 @@ export class Engine {
       }
       if (!tool || !verdict) {
         pending.push({ id: call.id, name: call.name, args, verdict: { decision: "block", layer: "rules", reason: "No such tool for this job." }, state: "done", result: `There is no tool called ${call.name} for this job.`, isError: true });
+        continue;
+      }
+      if (tool.risk === "draft" && (verdict.decision === "allow" ? held : verdict.decision === "ask" && nonDraftHeld)) {
+        this.o.audit.log("run.deferred", { tool: call.name, why: "an action in this step waits for a person" }, { runId: r.id });
+        pending.push({ id: call.id, name: call.name, args, verdict, state: "done",
+          result: "Not written yet: another action in this step is waiting for the owner's OK. Write this after that answer comes back, so it says what was actually decided." });
         continue;
       }
       const approvalId = verdict.decision === "ask" ? newId("ap") : undefined;

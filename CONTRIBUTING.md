@@ -38,8 +38,8 @@ action declares whether it only reads, and Kip checks every call.
 ## Branches
 
 * **`main`** is the only long-lived branch. It always works, and it is the
-  default branch on GitHub. Nobody pushes to it directly; every change arrives
-  through a pull request.
+  default branch on GitHub. Nobody pushes to it directly: it changes only by
+  export from the repository Kip is developed in.
 * **Working branches** come off the latest `main` (in your fork, if you
   don't have write access here) and are named
   `<type>/<short-description>` in lowercase with hyphens, for example
@@ -47,14 +47,14 @@ action declares whether it only reads, and Kip checks every call.
   `<type>` is one of the commit types listed under Commits.
 * This applies to every branch, including ones made by bots or other
   tools.
-* One topic per branch. Keep it short-lived and delete it once it is merged.
+* One topic per branch. Keep it short-lived and delete it once it is closed.
 * Never force-push `main`, and never force-push or delete a branch someone
   else is working on.
 
 ## Pull requests
 
 * Open a pull request into `main` of `Quiet-Robot/kip`. Its title becomes the
-  commit subject on `main`, so write it as one (see Commits), for example
+  commit subject, so write it as one (see Commits), for example
   `feat(web): show who approved each step in the activity log`.
 * One topic per pull request. Split unrelated work, such as a refactor and a
   bug fix, into separate pull requests. Tests go with the code they cover. A
@@ -65,11 +65,10 @@ action declares whether it only reads, and Kip checks every call.
   `npm run typecheck` and `npm test` must pass.
 * Write the title, description, commit messages and code comments in short
   plain words. The title, description and commit messages describe exactly
-  what the code changes. Check them again before merging.
-* Bring your branch up to date with `main` before merging (merge `main` into it;
-  don't rewrite shared history).
-* Merge with **Squash and merge**, keep the pull request title as the commit
-  subject, then delete the branch.
+  what the code changes. Check them again before asking for review.
+* It is not merged here. A maintainer brings an accepted pull request into the
+  repository Kip is developed in, with you as its author; it arrives here with
+  the next export, and the pull request is closed with a link to it.
 
 ## Commits
 

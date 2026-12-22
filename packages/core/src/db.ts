@@ -3,7 +3,7 @@
 // SQLite storage (node:sqlite, built into Node 22.13+). One file per Kip install,
 // kept on the client's own box. No native modules to compile.
 import { DatabaseSync } from "node:sqlite";
-import { mkdirSync } from "node:fs";
+import { chmodSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 
@@ -133,8 +133,10 @@ create table if not exists doc_files (
 export type Db = DatabaseSync;
 
 export function openDb(path: string): Db {
-  if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
+  if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(path);
+  // The database holds customer data and the real values hidden from the cloud model: owner only.
+  if (path !== ":memory:") { try { chmodSync(path, 0o600); } catch { /* not supported on this system */ } }
   db.exec("pragma journal_mode = wal; pragma foreign_keys = on;");
   const hadDocFiles = !!db.prepare("select 1 from sqlite_master where name = 'doc_files'").get();
   db.exec(SCHEMA);

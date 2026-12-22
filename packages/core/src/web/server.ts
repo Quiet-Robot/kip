@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Quiet Robot LLC
 // The owner's web app and Kip's HTTP API.
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { Hono, type Context } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import { secureHeaders } from "hono/secure-headers";
@@ -43,10 +43,22 @@ export interface ServerOptions {
   /** Bearer token for the JSON API. Optional. */
   apiToken?: string;
   /**
+   * Names people may use to reach Kip, besides this computer's own names and IP
+   * addresses (KIP_ALLOWED_HOSTS, comma-separated). Not needed behind a proxy
+   * with KIP_TRUST_PROXY=1 or a sign-in gateway.
+   */
+  allowedHosts?: string[];
+  /**
    * Lets a sign-in gateway in front of Kip sign people in (KIP_GATEWAY_SECRET).
    * Optional, at least 32 characters. See verifyGatewaySignIn.
    */
   gatewaySecret?: string;
+  /**
+   * Refuse a gateway-signed request that changes something unless its signature
+   * also covers the body (KIP_GATEWAY_REQUIRE_BODY=1). A gateway shows it signs
+   * the body by sending X-Kip-Gateway-Body: sha256; Kip then hashes the body itself.
+   */
+  gatewayRequireBody?: boolean;
 }
 
 /** How long a gateway-signed request stays valid. */
@@ -59,8 +71,8 @@ export const GATEWAY_MAX_AGE_MS = 60_000;
  * Signing the method and path means a copied signature only replays that one
  * request, for at most a minute.
  */
-export function gatewaySignature(secret: string, user64: string, ts: string, method: string, path: string) {
-  return createHmac("sha256", secret).update(`${user64}.${ts}.${method.toUpperCase()}.${path}`).digest("base64url");
+export function gatewaySignature(secret: string, user64: string, ts: string, method: string, path: string, bodySha256?: string) {
+  return createHmac("sha256", secret).update(`${user64}.${ts}.${method.toUpperCase()}.${path}${bodySha256 ? `.${bodySha256}` : ""}`).digest("base64url");
 }
 
 type OutboxRow = { id: string; run_id: string | null; kind: string; to_addr: string | null; subject: string | null; body: string; status: string; sent_at: string | null; created_at: string };
@@ -94,11 +106,34 @@ function safeEq(a: string, b: string): boolean {
   }
 }
 
+/**
+ * Is this Host header a name Kip answers to? This computer's own names, any IP address, and
+ * single-word or .local/.lan names on the network qualify; nobody else can point those at
+ * their own server. A public name has to be listed (ServerOptions.allowedHosts).
+ */
+export function hostAllowed(hostHeader: string | undefined, extra: string[] = []) {
+  if (!hostHeader) return true; // HTTP/1.0 or a plain tool; a browser always sends one
+  const host = hostHeader.toLowerCase().replace(/:\d+$/, "").replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  if (extra.some((h) => h.trim().toLowerCase().replace(/:\d+$/, "") === host)) return true;
+  if (host.includes(":")) return true; // an IPv6 address
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return true;
+  return host === "localhost" || /\.(localhost|local|lan|home\.arpa)$/.test(host) || !host.includes(".");
+}
+
 export function createServer(kip: Kip, opts: ServerOptions) {
   if (opts.gatewaySecret !== undefined && opts.gatewaySecret.length < 32) {
     throw new Error("KIP_GATEWAY_SECRET must be at least 32 characters.");
   }
   const app = new Hono();
+  // A web page on another site can make a browser send requests to Kip under that site's own
+  // name once it points the name at this computer. Refuse names Kip wasn't given.
+  const hostChecked = !opts.trustProxy && !opts.gatewaySecret;
+  app.use("*", async (c, next) => {
+    if (hostChecked && !hostAllowed(c.req.header("host"), opts.allowedHosts)) {
+      return c.text(`Kip doesn't answer to the name ${c.req.header("host")}. If this is your own address for Kip, add it to KIP_ALLOWED_HOSTS in .env (names separated by commas) and restart Kip.`, 421);
+    }
+    return next();
+  });
   // Never derived from the password: a cookie would then let someone test password guesses offline.
   const secret = opts.secret || randomBytes(32).toString("hex");
   const business = kip.config.business.name;
@@ -119,13 +154,38 @@ export function createServer(kip: Kip, opts: ServerOptions) {
   app.use("*", bodyLimit({ maxSize: 2 * 1024 * 1024, onError: (c) => c.text("That's too large.", 413) }));
 
   // Slow down password guessing: after 5 wrong tries from one address, wait.
-  const failures = new Map<string, { count: number; until: number }>();
+  const failures = new Map<string, { count: number; until: number; last: number }>();
+  /** One person can hold a whole IPv6 /64, so those count together. */
+  const subnetOf = (a: string) => {
+    if (!a.includes(":") || a.startsWith("::ffff:")) return a;
+    const [head, tail = ""] = a.split("::");
+    const first = head.split(":").filter(Boolean);
+    return (first.length >= 4 || !a.includes("::") ? first : [...first, ...Array(Math.max(0, 8 - first.length - tail.split(":").filter(Boolean).length)).fill("0")]).slice(0, 4).join(":") + "::/64";
+  };
   const addressOf = (c: Context) => {
     // The last entry is the one our own proxy added; earlier ones are whatever the caller sent.
     const forwarded = opts.trustProxy ? c.req.header("x-forwarded-for")?.split(",").pop()?.trim() : undefined;
-    if (forwarded) return forwarded;
-    try { return getConnInfo(c).remote.address ?? "local"; } catch { return "local"; }
+    if (forwarded) return subnetOf(forwarded);
+    try { return subnetOf(getConnInfo(c).remote.address ?? "local"); } catch { return "local"; }
   };
+  // Wrong tries from every address together: past a point each try waits a moment, so
+  // spreading guesses over many addresses can't beat the per-address limit.
+  const recentFailures: number[] = [];
+  const GLOBAL_BUDGET = 100, GLOBAL_WINDOW_MS = 10 * 60_000;
+  const noteFailure = (addr: string) => {
+    const t = Date.now();
+    const prev = failures.get(addr);
+    const count = (prev?.count ?? 0) + 1;
+    failures.set(addr, { count, until: count >= 5 ? t + Math.min(2 ** (count - 5), 60) * 60_000 : 0, last: t });
+    for (const [k, v] of failures) if (v.until < t && t - v.last > 3600_000) failures.delete(k);
+    if (failures.size > 10_000) failures.delete(failures.keys().next().value!);
+    recentFailures.push(t);
+    while (recentFailures.length && recentFailures[0] < t - GLOBAL_WINDOW_MS) recentFailures.shift();
+    return recentFailures.length;
+  };
+  const underAttack = () => { const t = Date.now(); while (recentFailures.length && recentFailures[0] < t - GLOBAL_WINDOW_MS) recentFailures.shift(); return recentFailures.length > GLOBAL_BUDGET; };
+  // Signed-out cookies stay refused until they would have expired anyway.
+  const signedOut = new Map<string, number>();
 
   const fromCookie = (c: Context): string | null => {
     const v = getCookie(c, "kip_session");
@@ -133,6 +193,7 @@ export function createServer(kip: Kip, opts: ServerOptions) {
     const [name64, exp, sig] = v.split(".");
     if (!name64 || !exp || !sig || Number(exp) < Date.now()) return null;
     if (!safeEq(sign(secret, `${name64}.${exp}`), sig)) return null;
+    if (signedOut.has(sig)) return null;
     return Buffer.from(name64, "base64url").toString("utf8");
   };
   // A gateway sign-in is recorded once an hour per person, not on every page.
@@ -140,6 +201,16 @@ export function createServer(kip: Kip, opts: ServerOptions) {
   // A signed request that changes something is accepted once, so a captured one can't be sent again.
   const usedSignatures = new Map<string, number>();
   const checked = new WeakSet<Request>();
+  // The SHA-256 (hex) of each gateway request's body, worked out here, never taken from a header.
+  const bodyHashes = new WeakMap<Request, string>();
+  if (opts.gatewaySecret) {
+    app.use("*", async (c, next) => {
+      if (c.req.method !== "GET" && c.req.method !== "HEAD" && c.req.header("x-kip-gateway-body")) {
+        bodyHashes.set(c.req.raw, createHash("sha256").update(Buffer.from(await c.req.raw.clone().arrayBuffer())).digest("hex"));
+      }
+      return next();
+    });
+  }
   const fromGateway = (c: Context): string | null => {
     if (!opts.gatewaySecret) return null; // headers are ignored unless a secret is set
     const user64 = c.req.header("x-kip-gateway-user");
@@ -148,7 +219,10 @@ export function createServer(kip: Kip, opts: ServerOptions) {
     if (!user64 || !ts || !sig || !/^\d{1,16}$/.test(ts)) return null;
     if (Math.abs(Date.now() - Number(ts)) > GATEWAY_MAX_AGE_MS) return null;
     const url = new URL(c.req.url);
-    if (!safeEq(gatewaySignature(opts.gatewaySecret, user64, ts, c.req.method, url.pathname + url.search), sig)) return null;
+    const bodyHash = bodyHashes.get(c.req.raw);
+    const isWrite = c.req.method !== "GET" && c.req.method !== "HEAD";
+    if (isWrite && opts.gatewayRequireBody && !bodyHash) return null;
+    if (!safeEq(gatewaySignature(opts.gatewaySecret, user64, ts, c.req.method, url.pathname + url.search, bodyHash), sig)) return null;
     const name = Buffer.from(user64, "base64url").toString("utf8").trim().slice(0, 60);
     if (!name) return null;
     if (c.req.method !== "GET" && c.req.method !== "HEAD" && !checked.has(c.req.raw)) {
@@ -175,10 +249,12 @@ export function createServer(kip: Kip, opts: ServerOptions) {
     c.html(page({ title, active, user: who(c) ?? undefined, waiting: waiting(), refresh, live, business }, body), status);
 
   // ----- webhooks (outside systems start background work; no session) -----
-  app.post("/hooks/:job/:token", async (c) => {
+  // The token goes in the address or, so it stays out of access logs, in an X-Kip-Token header.
+  app.post("/hooks/:job/:token?", async (c) => {
     const jobId = c.req.param("job");
     const expected = kip.config.webhooks?.[jobId];
-    if (!expected || expected.length < 24 || expected.startsWith("replace-") || !safeEq(expected, c.req.param("token"))) return c.json({ error: "not found" }, 404);
+    const given = c.req.param("token") ?? c.req.header("x-kip-token") ?? "";
+    if (!expected || expected.length < 24 || expected.startsWith("replace-") || !safeEq(expected, given)) return c.json({ error: "not found" }, 404);
     const type = c.req.header("content-type") ?? "";
     const payload = type.includes("json") ? JSON.stringify(await c.req.json(), null, 2) : Object.entries(await c.req.parseBody()).map(([k, v]) => `${k}: ${v}`).join("\n");
     const r = await kip.engine.start({ jobId, input: {}, mode: "background", untrusted: payload.slice(0, 20000), actor: "webhook" });
@@ -188,7 +264,14 @@ export function createServer(kip: Kip, opts: ServerOptions) {
   // ----- JSON API (bearer token) -----
   app.use("/api/*", async (c, next) => {
     const auth = c.req.header("authorization") ?? "";
-    if (!opts.apiToken || !safeEq(auth, `Bearer ${opts.apiToken}`)) return c.json({ error: "unauthorized" }, 401);
+    const addr = addressOf(c);
+    const f = failures.get(`api:${addr}`);
+    if (f && f.until > Date.now()) return c.json({ error: "too many wrong tries" }, 429);
+    if (!opts.apiToken || !safeEq(auth, `Bearer ${opts.apiToken}`)) {
+      noteFailure(`api:${addr}`);
+      return c.json({ error: "unauthorized" }, 401);
+    }
+    failures.delete(`api:${addr}`);
     await next();
   });
   app.get("/api/jobs", (c) => c.json(kip.engine.jobs.map((j) => ({ id: j.id, name: j.name, description: j.description, inputs: j.inputs }))));
@@ -249,19 +332,21 @@ export function createServer(kip: Kip, opts: ServerOptions) {
     const f = failures.get(addr);
     if (f && f.until > Date.now()) {
       const mins = Math.ceil((f.until - Date.now()) / 60_000);
-      return c.html(page({ title: "Sign in", business }, html`<h1>Sign in to Kip</h1><p class="lead" role="alert">Too many wrong passwords. Try again in ${mins} minute${mins > 1 ? "s" : ""}.</p>`), 429);
+      const proxyHint = !opts.trustProxy && c.req.header("x-forwarded-for") ? " If Kip sits behind a proxy you run, set KIP_TRUST_PROXY=1 in .env so one person's wrong tries don't lock everyone out." : "";
+      return c.html(page({ title: "Sign in", business }, html`<h1>Sign in to Kip</h1><p class="lead" role="alert">Too many wrong passwords. Try again in ${mins} minute${mins > 1 ? "s" : ""}.${proxyHint}</p>`), 429);
     }
+    if (underAttack()) await new Promise((r) => setTimeout(r, 2000));
     const name = String(b.name ?? "").trim().slice(0, 60);
     if (!name || !safeEq(String(b.password ?? ""), opts.password)) {
-      const count = (f?.count ?? 0) + 1;
-      failures.set(addr, { count, until: count >= 5 ? Date.now() + Math.min(2 ** (count - 5), 60) * 60_000 : 0 });
-      kip.audit.log("person.sign_in_failed", { address: addr }, { actor: "system" });
+      const recent = noteFailure(addr);
+      // One line per wrong try would let strangers fill the log: after the first few a minute, say so once.
+      if (recent <= 20 || recent % 100 === 0) kip.audit.log("person.sign_in_failed", { address: addr, ...(recent > 20 ? { note: `${recent} wrong tries in the last 10 minutes; only some are listed` } : {}) }, { actor: "system" });
       return c.html(loginPage("That password didn't match. Try again.", name), 401);
     }
     failures.delete(addr);
     const exp = String(Date.now() + 12 * 3600_000);
     const n64 = Buffer.from(name).toString("base64url");
-    setCookie(c, "kip_session", `${n64}.${exp}.${sign(secret, `${n64}.${exp}`)}`, { httpOnly: true, sameSite: "Lax", path: "/", secure: c.req.url.startsWith("https") || process.env.KIP_HTTPS === "1" });
+    setCookie(c, "kip_session", `${n64}.${exp}.${sign(secret, `${n64}.${exp}`)}`, { httpOnly: true, sameSite: "Lax", path: "/", secure: c.req.url.startsWith("https") || process.env.KIP_HTTPS === "1" || (!!opts.trustProxy && c.req.header("x-forwarded-proto")?.split(",").pop()?.trim() === "https") });
     kip.audit.log("person.signed_in", {}, { actor: `person:${name}` });
     return c.redirect("/");
   });
@@ -269,6 +354,11 @@ export function createServer(kip: Kip, opts: ServerOptions) {
   app.post("/logout", (c) => {
     const origin = c.req.header("origin");
     if (origin && new URL(origin).host !== new URL(c.req.url).host) return c.text("Cross-site request refused", 403);
+    const mine = getCookie(c, "kip_session")?.split(".");
+    if (mine?.[2] && Number(mine[1]) > Date.now()) {
+      for (const [k, until] of signedOut) if (until < Date.now()) signedOut.delete(k);
+      signedOut.set(mine[2], Number(mine[1]));
+    }
     deleteCookie(c, "kip_session", { path: "/" });
     return c.redirect("/login");
   });

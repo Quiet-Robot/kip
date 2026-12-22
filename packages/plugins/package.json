@@ -1,6 +1,7 @@
 {
   "name": "@quietrobot/kip-plugins",
   "version": "0.1.0",
+  "private": true,
   "type": "module",
   "description": "Free plugins for Kip: spreadsheets, invoices, calendar and inbox. Each is a small MCP server that Kip starts and checks like any integration.",
   "license": "Apache-2.0",

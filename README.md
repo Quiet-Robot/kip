@@ -40,7 +40,7 @@ npm install
 npm run demo
 ```
 
-Open http://localhost:8484, sign in with any name and the password `kip-demo`,
+Open http://localhost:8484, sign in with any name and the password the demo prints,
 pick **Ask Kip** and paste:
 
 > Work out a quote for sara@example.com: two service calls, one after hours. Draft the email.

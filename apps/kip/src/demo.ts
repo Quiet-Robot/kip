@@ -14,6 +14,7 @@
 // KIP_DEMO_MODEL picks another Claude model; KIP_DEMO_SCRIPTED=1 forces the
 // scripted stand-in even when a key is set.
 import { cmd, openBrowser } from "./cli.ts";
+import { randomBytes } from "node:crypto";
 import { createServer as createHttp } from "node:http";
 import type { AddressInfo } from "node:net";
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
@@ -192,7 +193,8 @@ const kip = await createKip({
   models,
   demo: live ? "live" : "scripted",
 });
-const password = "kip-demo";
+// Different at every start, so a web page that reaches this demo can't sign in with a published password.
+const password = process.env.KIP_DEMO_PASSWORD || randomBytes(6).toString("base64url");
 const port = Number(process.env.PORT ?? 8484);
 serve({ fetch: createServer(kip, { password, apiToken: process.env.KIP_API_TOKEN || undefined }).fetch, port, hostname: "127.0.0.1" });
 

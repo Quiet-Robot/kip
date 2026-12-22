@@ -13,7 +13,7 @@ import { Engine } from "./engine.ts";
 import { loadIntegration, type IntegrationConfig, type LoadedIntegration } from "./integrations.ts";
 import { askKip, type Job } from "./jobs.ts";
 import { Models, type ModelConfig, type RouteConfig } from "./models.ts";
-import { KeyStore, PICKER_PROVIDERS, isLocalProvider, keyFingerprint, keyName, loadSaved, storeSaved, toModelConfig, type ModelChoice, type SavedModels } from "./modelsettings.ts";
+import { KeyStore, PICKER_PROVIDERS, addressOf, isLocalProvider, keyFingerprint, keyName, loadSaved, storeSaved, toModelConfig, type ModelChoice, type SavedModels } from "./modelsettings.ts";
 import { backendReady, keyEnvName, ModelConfigError, providerId, type BackendConfig } from "./providers.ts";
 import { sandboxFromEnv, type SandboxRunner } from "./sandbox.ts";
 import { DecisionShare, shareFromEnv, type ShareConfig } from "./sharing.ts";
@@ -131,7 +131,7 @@ export async function createKip(config: KipConfig, opts: { jobs?: Job[]; extraTo
   secret?: string } = {}): Promise<Kip> {
   const dataDir = resolve(config.dataDir ?? "./data");
   const db = openDb(opts.dbPath ?? resolve(dataDir, "kip.db"));
-  const audit = new Audit(db);
+  const audit = new Audit(db, opts.secret ?? process.env.KIP_SECRET ?? undefined);
   const rules = new DataRules(config.dataRules ?? DEFAULT_RULES);
   // The AI model page's choice, when one was saved, replaces the config file's.
   // A hosted Kip's models are managed outside it (KIP_MODELS_MANAGED=1).
@@ -144,6 +144,15 @@ export async function createKip(config: KipConfig, opts: { jobs?: Job[]; extraTo
   const savedAtStart = managed ? null : loadSaved(db);
   if (savedAtStart) {
     try {
+      // Before keys were tied to an address, a hosted provider's key was kept under the provider's
+      // name whatever address was saved. Keep such a setup working: copy that key to the address's own name.
+      if (keys.ready) for (const c of [savedAtStart.worker, savedAtStart.checker]) {
+        if (!c?.baseURL) continue;
+        const id = providerId(c.provider);
+        if (!id || id === "openai-compatible" || keyName(c) === id || keys.has(keyName(c))) continue;
+        const old = keys.get(id);
+        if (old) keys.set(keyName(c), old);
+      }
       const missing = [savedAtStart.worker, savedAtStart.checker].filter((c): c is ModelChoice => !!c && PICKER_PROVIDERS.find((p) => p.id === providerId(c.provider))?.needsKey === true && !keys.get(keyName(c)));
       if (missing.length) throw new Error(keys.ready ? "A saved API key can't be read. KIP_SECRET in .env may have changed. Enter the key again on the AI model page." : "KIP_SECRET isn't set in .env, so saved API keys can't be read. Run kip setup, then enter the key again on the AI model page.");
       models = new Models(toModelConfig(savedAtStart, keyOf(), fileModels));
@@ -293,7 +302,9 @@ export async function createKip(config: KipConfig, opts: { jobs?: Job[]; extraTo
       savedProblem = null;
       audit.log("models.changed", {
         worker: `${choice.worker.provider}:${choice.worker.model}`,
+        workerAddress: addressOf(choice.worker) || "provider's own",
         checker: choice.checker ? `${choice.checker.provider}:${choice.checker.model}` : "same",
+        ...(choice.checker ? { checkerAddress: addressOf(choice.checker) || "provider's own" } : {}),
         newKeys: Object.keys(newKeys).map((n) => ({ for: n, fingerprint: keyFingerprint(newKeys[n]) })),
       }, { actor: `person:${by}` });
       return { ok: true, message: "Saved. Kip uses this from its next step." };

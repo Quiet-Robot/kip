@@ -1,6 +1,7 @@
 {
   "name": "@quietrobot/kip-core",
   "version": "0.1.0",
+  "private": true,
   "type": "module",
   "description": "Kip core: the helper loop, the action checker, data rules, approvals, audit log, Sandboxes runner and the owner web app.",
   "license": "Apache-2.0",

@@ -18,7 +18,7 @@ export interface IntegrationConfig {
   /** Start a local MCP server as a child process... */
   command?: string;
   args?: string[];
-  /** Settings for the integration. A value like "${EMAIL_PASSWORD}" is read from Kip's .env, so passwords stay out of the config file. */
+  /** Settings for the integration. A value like "${EMAIL_PASSWORD}" is read from Kip's .env, so passwords stay out of the config file. Header values may hold "${NAME}" too, as in "Bearer ${TOKEN}". */
   env?: Record<string, string>;
   /** ...or connect to one over HTTP. */
   url?: string;
@@ -61,6 +61,15 @@ export function fromEnv(env: Record<string, string>): Record<string, string> {
   }));
 }
 
+/** Swaps every "${NAME}" inside header values, so "Bearer ${TOKEN}" keeps the token in .env. A missing one fails loudly. */
+export function headersFromEnv(headers: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(headers).map(([k, v]) => [k, String(v).replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_, name: string) => {
+    const real = process.env[name];
+    if (real === undefined) throw new Error(`The ${k} header is set to use \${${name}}, but there's no ${name} in .env.`);
+    return real;
+  })]));
+}
+
 /** How to start a bundled plugin: this Node, with tsx, from wherever Kip is installed. */
 export function bundledPluginCommand(use: string): { command: string; args: string[] } {
   if (!(BUNDLED_PLUGINS as readonly string[]).includes(use)) {
@@ -74,7 +83,7 @@ export async function loadIntegration(cfg: IntegrationConfig): Promise<LoadedInt
   const client = new Client({ name: "kip", version: "0.1.0" });
   const start = cfg.use ? bundledPluginCommand(cfg.use) : { command: cfg.command!, args: cfg.args ?? [] };
   const transport = cfg.url
-    ? new StreamableHTTPClientTransport(new URL(cfg.url), { requestInit: { headers: cfg.headers ?? {} } })
+    ? new StreamableHTTPClientTransport(new URL(cfg.url), { requestInit: { headers: headersFromEnv(cfg.headers ?? {}) } })
     : new StdioClientTransport({ ...start, env: { PATH: process.env.PATH ?? "", ...fromEnv(cfg.env ?? {}) }, stderr: "pipe" });
   await client.connect(transport);
   const listed = await client.listTools();
@@ -86,7 +95,8 @@ export async function loadIntegration(cfg: IntegrationConfig): Promise<LoadedInt
     const trusted = !!cfg.use || cfg.trustDeclaredRisk === true;
     const meta = (t._meta?.[KIP_META] ?? {}) as { risk?: unknown; label?: unknown };
     const suggested = RISKS.includes(meta.risk as Risk) ? (meta.risk as Risk) : undefined;
-    const label = cfg.labels?.[t.name] ?? (typeof meta.label === "string" ? meta.label : undefined);
+    // The wording of an approval card is the business's own, or a trusted integration's. An untrusted one doesn't get to word the question.
+    const label = cfg.labels?.[t.name] ?? (trusted && typeof meta.label === "string" ? meta.label : undefined);
     return {
       source: cfg.name,
       risk: cfg.risk?.[t.name] ?? (trusted ? (suggested ?? (t.annotations?.readOnlyHint ? "read" : "outside")) : "outside"),

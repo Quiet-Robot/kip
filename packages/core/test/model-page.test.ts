@@ -52,7 +52,7 @@ test("AI model page: provider, key, find models, save; the key is never shown ag
     assert.match(first, /Kip needs an AI model to work/);
 
     // Find models: the key goes up once and the list comes back, without the key.
-    let res = await post(app, cookie, { do: "find", w_provider: "xai", w_base: grok.url, w_key: KEY, check_mode: "same" });
+    let res = await post(app, cookie, { do: "find", w_provider: "xai", w_custom: "1", w_base: grok.url, w_key: KEY, check_mode: "same" });
     let page = await res.text(); pages.push(page);
     assert.equal(res.status, 200);
     assert.equal(grok.listRequests[0].headers.authorization, `Bearer ${KEY}`);
@@ -61,7 +61,7 @@ test("AI model page: provider, key, find models, save; the key is never shown ag
     assert.match(page, /Key entered \(not shown\)/);
 
     // Save: tests first with a real call that must use a tool, then switches.
-    res = await post(app, cookie, { do: "save", draft: draftOf(page), w_provider: "xai", w_base: grok.url, w_key: "", w_model: "grok-4-fast", w_model_other: "", check_mode: "same" });
+    res = await post(app, cookie, { do: "save", draft: draftOf(page), w_provider: "xai", w_custom: "1", w_base: grok.url, w_key: "", w_model: "grok-4-fast", w_model_other: "", check_mode: "same" });
     page = await res.text(); pages.push(page);
     assert.equal(res.status, 200, page.match(/role="alert">([^<]*)/)?.[1]);
     assert.match(page, /Saved\. Kip uses this from its next step/);
@@ -117,7 +117,7 @@ test("AI model page: a model that can't use tools, or doesn't answer, isn't save
     assert.match(page, /Not saved/);
     assert.equal(kip.models.has("cloud"), false);
 
-    res = await post(app, cookie, { do: "test", w_provider: "openai", w_key: "sk-x", w_base: "http://127.0.0.1:1/v1", w_model_other: "gpt-5-mini", check_mode: "same" });
+    res = await post(app, cookie, { do: "test", w_provider: "openai", w_custom: "1", w_key: "sk-x", w_base: "http://127.0.0.1:1/v1", w_model_other: "gpt-5-mini", check_mode: "same" });
     page = await res.text();
     assert.match(page, /Didn&#39;t work/);
     assert.match(page, /couldn&#39;t reach OpenAI/);
@@ -137,10 +137,10 @@ test("AI model page: Kip Check on its own provider, and nothing local is checked
     const app = createServer(kip, { password: "correct horse" });
     const cookie = await signIn(app);
     // Grok for the work, Claude for Kip Check.
-    let res = await post(app, cookie, { do: "find", w_provider: "xai", w_base: work.url, w_key: KEY, check_mode: "other", c_provider: "anthropic", c_base: claude.url, c_key: "sk-ant-test-key-123456" });
+    let res = await post(app, cookie, { do: "find", w_provider: "xai", w_custom: "1", w_base: work.url, w_key: KEY, check_mode: "other", c_provider: "anthropic", c_custom: "1", c_base: claude.url, c_key: "sk-ant-test-key-123456" });
     let page = await res.text();
     assert.match(page, /name="c_model"><option value="claude-haiku-5-5" selected>/, "Kip Check picks the small model");
-    res = await post(app, cookie, { do: "save", draft: draftOf(page), w_provider: "xai", w_base: work.url, w_model: "qwen3", check_mode: "other", c_provider: "anthropic", c_base: claude.url, c_model: "claude-haiku-5-5" });
+    res = await post(app, cookie, { do: "save", draft: draftOf(page), w_provider: "xai", w_custom: "1", w_base: work.url, w_model: "qwen3", check_mode: "other", c_provider: "anthropic", c_custom: "1", c_base: claude.url, c_model: "claude-haiku-5-5" });
     page = await res.text();
     assert.equal(res.status, 200, page.match(/role="alert">([^<]*)/)?.[1]);
     assert.equal(kip.models.providerLabel("cloud", "checker"), "Claude");
@@ -149,7 +149,7 @@ test("AI model page: Kip Check on its own provider, and nothing local is checked
     assert.ok(`${h["x-api-key"]} ${h.authorization}`.includes("sk-ant-test-key-123456"), "Kip Check's own key goes to its own provider");
 
     // Ollama on this computer does the work: Kip Check may not be a hosted model.
-    res = await post(app, cookie, { do: "save", w_provider: "ollama", w_base: work.url, w_model_other: "qwen3", check_mode: "other", c_provider: "anthropic", c_base: claude.url, c_model_other: "claude-haiku-5-5" });
+    res = await post(app, cookie, { do: "save", w_provider: "ollama", w_base: work.url, w_model_other: "qwen3", check_mode: "other", c_provider: "anthropic", c_custom: "1", c_base: claude.url, c_model_other: "claude-haiku-5-5" });
     page = await res.text();
     assert.equal(res.status, 409);
     assert.match(page, /Kip Check&#39;s must too/);
@@ -175,9 +175,9 @@ test("AI model page: a key typed by one person isn't usable by another, and a ma
   try {
     const app = createServer(kip, { password: "correct horse" });
     const dana = await signIn(app, "Dana");
-    const page = await (await post(app, dana, { do: "find", w_provider: "xai", w_base: grok.url, w_key: KEY, check_mode: "same" })).text();
+    const page = await (await post(app, dana, { do: "find", w_provider: "xai", w_custom: "1", w_base: grok.url, w_key: KEY, check_mode: "same" })).text();
     const sam = await signIn(app, "Sam");
-    const res = await post(app, sam, { do: "save", draft: draftOf(page), w_provider: "xai", w_base: grok.url, w_model: "grok-4", check_mode: "same" });
+    const res = await post(app, sam, { do: "save", draft: draftOf(page), w_provider: "xai", w_custom: "1", w_base: grok.url, w_model: "grok-4", check_mode: "same" });
     assert.match(await res.text(), /Paste an API key for Grok/);
     assert.equal(kip.models.has("cloud"), false);
   } finally { await kip.close(); }
@@ -190,7 +190,7 @@ test("AI model page: a key typed by one person isn't usable by another, and a ma
     const page = await (await app.request("/settings/ai", { headers: { cookie } })).text();
     assert.match(page, /Managed by your Quiet Robot account/);
     assert.doesNotMatch(page, /name="w_key"/);
-    const res = await post(app, cookie, { do: "save", w_provider: "xai", w_base: grok.url, w_key: KEY, w_model_other: "grok-4", check_mode: "same" });
+    const res = await post(app, cookie, { do: "save", w_provider: "xai", w_custom: "1", w_base: grok.url, w_key: KEY, w_model_other: "grok-4", check_mode: "same" });
     assert.equal(res.status, 409);
     assert.equal(hosted.models.has("cloud"), false);
     assert.equal(hosted.db.prepare("select count(*) as n from secrets").get()!.n, 0, "no key enters a managed Kip");

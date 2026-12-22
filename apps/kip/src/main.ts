@@ -50,7 +50,7 @@ for (const spec of config.plugins ?? []) {
 }
 
 const kip = await createKip(config, { jobs, extraTools: tools, reviewer });
-const app = createServer(kip, { password, secret: process.env.KIP_SECRET || undefined, trustProxy: process.env.KIP_TRUST_PROXY === "1", apiToken: process.env.KIP_API_TOKEN, gatewaySecret: process.env.KIP_GATEWAY_SECRET || undefined });
+const app = createServer(kip, { password, secret: process.env.KIP_SECRET || undefined, trustProxy: process.env.KIP_TRUST_PROXY === "1", apiToken: process.env.KIP_API_TOKEN, allowedHosts: (process.env.KIP_ALLOWED_HOSTS ?? "").split(",").map((h) => h.trim()).filter(Boolean), gatewaySecret: process.env.KIP_GATEWAY_SECRET || undefined, gatewayRequireBody: process.env.KIP_GATEWAY_REQUIRE_BODY === "1" });
 const port = Number(process.env.PORT ?? 8484);
 const hostname = process.env.HOST ?? "127.0.0.1";
 serve({ fetch: app.fetch, port, hostname });
@@ -70,6 +70,7 @@ console.log(`  Documents:     ${config.documents ? `${config.documents} (${(kip.
 console.log(`  Running code:  ${process.env.QR_API_KEY ? "Quiet Robot Sandboxes" : process.env.KIP_ALLOW_UNSAFE_LOCAL_EXEC === "1" ? "this computer (unsafe dev mode)" : "off (Kip still does math with its calculator)"}`);
 console.log(`  Reviewer:      ${kip.checker.reviewer ? `${kip.checker.reviewer.name} (may approve ${kip.checker.reviewerSettings.mayApprove.join(", ") || "nothing"}${kip.checker.reviewerSettings.mayDeny ? ", may refuse high risk" : ""})` : "off"}`);
 console.log(`  Integrations:  ${kip.integrations.map((i) => `${i.name} (${i.tools.length} tools)`).join(", ") || "none"}`);
+if (process.env.KIP_API_TOKEN && process.env.KIP_API_TOKEN.length < 32) console.log("\n  ! KIP_API_TOKEN is shorter than 32 characters. Anyone who guesses it can start jobs as the owner. Make a new one with:  openssl rand -hex 32");
 const failed = kip.audit.list({}).filter((e) => e.action === "integration.failed");
 for (const f of failed) console.log(`  ! Integration ${f.detail.name} didn't start: ${f.detail.error}`);
 if (!kip.models.has("cloud") && !kip.models.has("local")) console.log("\n  ! Kip needs an AI model to work, and doesn't have one yet. Open Kip and pick one on the AI model page\n    (it opens first), or try `" + cmd("demo") + "`.");

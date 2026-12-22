@@ -8,7 +8,7 @@ Five small MCP servers that come with Kip. The owner's guide is
 | `src/spreadsheets.ts` | Excel and CSV | `list_spreadsheets`, `read_spreadsheet`, `find_rows` (read); `add_row`, `update_row`, `create_spreadsheet` (change) |
 | `src/documents.ts` | PDF and Word | `list_files`, `read_file`, `list_form_fields` (read); `fill_form`, `create_document` (draft: always a new file) |
 | `src/invoices.ts` | Invoice PDFs and a paid/owed list | `list_invoices` (read); `make_invoice` (draft); `mark_invoice_paid`, `cancel_invoice` (change) |
-| `src/email.ts` | IMAP and SMTP | `list_email_folders`, `list_emails`, `read_email` (read); `save_attachment` (draft); `mark_email`, `move_email` (change); `send_email`, `reply` (outside) |
+| `src/email.ts` | IMAP and SMTP | `list_email_folders`, `list_emails`, `read_email` (read); `mark_email`, `move_email`, `save_attachment` (change); `send_email`, `reply` (outside) |
 | `src/calendar.ts` | CalDAV, plus read-only iCal links | `list_appointments`, `find_open_times` (read); `book_appointment`, `move_appointment`, `cancel_appointment` (change) |
 
 Kip starts one with `"use": "<name>"` in an integration entry, using its own

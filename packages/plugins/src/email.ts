@@ -58,6 +58,8 @@ const ATTACH_FROM = new Map(env("EMAIL_ATTACH_FROM").split(",").map((s) => s.tri
   const root = ensureFolder(f);
   return [basename(root).toLowerCase(), root] as const;
 }));
+/** What an email may drop into the business's files. Anything that runs or opens as a web page is left out. */
+const SAVABLE = new Set([".pdf", ".docx", ".doc", ".odt", ".rtf", ".txt", ".md", ".csv", ".xlsx", ".xls", ".ods", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic"]);
 const SAVE_TO = env("EMAIL_SAVE_ATTACHMENTS_TO") ? ensureFolder(env("EMAIL_SAVE_ATTACHMENTS_TO")) : null;
 
 async function withMailbox<T>(folder: string, fn: (c: ImapFlow) => Promise<T>): Promise<T> {
@@ -202,7 +204,7 @@ await defineIntegration({
     action({
       name: "save_attachment",
       description: "Save an email's attachment into the business's files, so Kip can read it (for example a form a customer sent back).",
-      risk: "draft",
+      risk: "change",
       label: "Save {filename} from an email",
       input: { uid: z.number().int().positive(), filename: z.string(), folder: folderArg },
       handler: ({ uid, filename, folder }) => withMailbox(folder ?? "INBOX", async (c) => {
@@ -210,6 +212,7 @@ await defineIntegration({
         const m = await fetchParsed(c, uid);
         const a = m.attachments.find((x) => (x.filename ?? "").toLowerCase() === filename.toLowerCase());
         if (!a) throw new Error(`Email #${uid} has no attachment called ${filename}.`);
+        if (!SAVABLE.has(extname(a.filename!).toLowerCase())) throw new Error(`Kip only saves documents, spreadsheets, pictures and text files from emails, not ${extname(a.filename!) || "files like this one"}. Open the email to save it yourself.`);
         const clean = basename(a.filename!).replace(/[^\p{L}\p{N} ._()-]/gu, "_") || "attachment";
         const ext = extname(clean);
         let name = clean;

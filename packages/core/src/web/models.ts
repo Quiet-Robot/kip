@@ -66,7 +66,7 @@ export function modelRoutes(app: Hono, kip: Kip, render: Render, who: (c: Contex
 
   const page = (c: Context, st: State, status: 200 | 409 = 200) => {
     const running = (["cloud", "local"] as const).filter((r) => kip.models.has(r)).map((r) =>
-      html`<li>${r === "local" ? "On this computer" : "Main"}: <b>${kip.models.providerLabel(r)} ${kip.models.name(r)}</b>${kip.models.same([r, "checker"], [r, "worker"]) ? "" : html`, Kip Check on ${kip.models.providerLabel(r, "checker")} ${kip.models.deciderName(r)}`}</li>`);
+      html`<li>${r === "local" ? "On this computer" : "Main"}: <b>${kip.models.providerLabel(r)} ${kip.models.name(r)}</b>${kip.models.config[r]?.baseURL ? html` <span class="small muted">at ${kip.models.config[r]!.baseURL}</span>` : ""}${kip.models.same([r, "checker"], [r, "worker"]) ? "" : html`, Kip Check on ${kip.models.providerLabel(r, "checker")} ${kip.models.deciderName(r)}`}</li>`);
     const fast = kip.checker.fast;
     const fastLine = fast && kip.checker.fastSettings.on
       ? html`<li>Kip Check asks <b>${fast.name}</b> first${kip.checker.fastSettings.shadow ? " (watching only, it decides nothing yet)" : html`. When it isn't sure, ${kip.checker.fastSettings.unsure === "person" ? "a person decides" : "the model above decides"}`}.</li>`
@@ -95,7 +95,7 @@ export function modelRoutes(app: Hono, kip: Kip, render: Render, who: (c: Contex
         <label>Provider</label><select name="${k}_provider">${PICKER_PROVIDERS.map((x) => html`<option value="${x.id}" ${x.id === id ? "selected" : ""}>${x.label}</option>`)}</select>
         ${p?.needsKey !== false || id === "openai-compatible" ? html`<label>API key${p?.keyHelp ? html` <span class="muted small">(get one at ${p.keyHelp})</span>` : ""}</label>
           <input name="${k}_key" type="password" autocomplete="off" spellcheck="false" placeholder="${typed ? "Key entered (not shown)" : hint ? `Key saved (${hint}). Blank keeps it.` : id === "openai-compatible" ? "Only if the server needs one" : "Paste the key"}">` : html`<p class="small">No API key needed. Nothing leaves this computer${id === "vllm" || id === "llamacpp" ? " or your network" : ""}.</p>`}
-        ${p?.local || id === "openai-compatible" ? html`<label>Address <span class="muted small">(change it if the server isn't at the usual place)</span></label><input name="${k}_base" value="${base}" placeholder="http://localhost:8000/v1" spellcheck="false">` : html`<input type="hidden" name="${k}_base" value="${r.baseURL}">`}
+        ${p?.local || id === "openai-compatible" ? html`<label>Address <span class="muted small">(change it if the server isn't at the usual place)</span></label><input name="${k}_base" value="${base}" placeholder="http://localhost:8000/v1" spellcheck="false">` : html`<label class="small"><input type="checkbox" name="${k}_custom" value="1" ${r.baseURL ? "checked" : ""}> Use a different address <span class="muted">(a proxy or gateway you run). Its key is kept separately, so enter it again.</span></label><input name="${k}_base" value="${r.baseURL}" placeholder="${id === "anthropic" ? "https://" : base}" spellcheck="false">`}
         ${list?.length ? html`<label>Model</label><select name="${k}_model">${list.map((m) => html`<option value="${m}" ${m === r.model ? "selected" : ""}>${m}</option>`)}</select>
             <label class="small">Or type a model name</label><input name="${k}_model_other" value="" spellcheck="false" placeholder="Leave blank to use the one picked above">`
           : html`<label>Model name</label><input name="${k}_model_other" value="${r.model}" spellcheck="false" placeholder="Press Find models to list them">`}
@@ -138,7 +138,10 @@ export function modelRoutes(app: Hono, kip: Kip, render: Render, who: (c: Contex
     const { id: draft, d } = draftFor(str("draft", 64), user);
     const readRole = (k: "w" | "c"): RoleForm => {
       const provider = providerId(str(`${k}_provider`)) ?? "anthropic";
-      const base = str(`${k}_base`, 500);
+      // A hosted provider is called at its own address unless the person ticks
+      // "different address". A saved key only ever goes where it was saved for.
+      const hosted = provider === "anthropic" || (provider in PRESETS && PRESETS[provider].where === "cloud");
+      const base = hosted && str(`${k}_custom`) !== "1" ? "" : str(`${k}_base`, 500);
       const preset = provider in PRESETS ? PRESETS[provider].baseURL : "";
       return { provider, baseURL: base && base !== preset ? base : "", model: str(`${k}_model_other`, 200) || str(`${k}_model`, 200) };
     };

@@ -44,7 +44,7 @@ test("email: lists and reads without marking read, saves attachments, sends, rep
     });
     try {
       assert.deepEqual(p.tools.map((t) => `${t.spec.name.split("__")[1]}:${t.risk}`).sort(), [
-        "list_email_folders:read", "list_emails:read", "mark_email:change", "move_email:change", "read_email:read", "reply:outside", "save_attachment:draft", "send_email:outside",
+        "list_email_folders:read", "list_emails:read", "mark_email:change", "move_email:change", "read_email:read", "reply:outside", "save_attachment:change", "send_email:outside",
       ]);
       assert.equal(p.byName.send_email.describe({ to: "lee@example.net", subject: "Invoice" }), "Email lee@example.net: Invoice");
 

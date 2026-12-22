@@ -68,16 +68,50 @@ export function suggestedModel(provider: string, listed: string[]): string | und
   return (SUGGESTED[provider] ?? []).find((m) => listed.includes(m)) ?? listed[0];
 }
 
+/**
+ * Is this choice served from this computer or its network? Decided from the
+ * address that will be called, never from the provider's name alone.
+ */
 export function isLocalProvider(provider: string, baseURL?: string) {
   const id = providerId(provider);
-  if (id && id in PRESETS) return PRESETS[id].where === "local";
+  if (id && id in PRESETS) return PRESETS[id].where === "local" && isLocalURL(baseURL || PRESETS[id].baseURL);
   return id === "openai-compatible" && !!baseURL && isLocalURL(baseURL);
 }
 
-/** Which saved key a choice uses: one per provider, or per address for another server. */
+const trimSlash = (u: string) => u.replace(/\/+$/, "");
+
+/** The address a choice calls: its own, or the provider's usual one ("" for Anthropic's own). */
+export function addressOf(c: Pick<ModelChoice, "provider" | "baseURL">) {
+  const id = providerId(c.provider);
+  return trimSlash(c.baseURL || (id && id in PRESETS ? PRESETS[id].baseURL : ""));
+}
+
+/**
+ * Which saved key a choice uses. A key belongs to the address it was saved
+ * for: the provider's usual address uses the provider's name, and any other
+ * address has a key of its own (provider@address), which has to be typed
+ * again. A saved key is never sent somewhere it was not saved for.
+ */
 export function keyName(c: ModelChoice) {
   const id = providerId(c.provider) ?? c.provider;
-  return id === "openai-compatible" ? `openai-compatible@${c.baseURL ?? ""}` : id;
+  if (id === "openai-compatible") return `openai-compatible@${c.baseURL ?? ""}`;
+  const own = id in PRESETS ? trimSlash(PRESETS[id].baseURL) : "";
+  const base = trimSlash(c.baseURL ?? "");
+  return base && base !== own ? `${id}@${base}` : id;
+}
+
+/**
+ * Addresses Kip never calls, whatever the provider: the link-local range
+ * (where cloud machines answer with their own credentials) and the names
+ * cloud providers give that service. Local models are not affected.
+ */
+export function refusedAddress(url: string): string | null {
+  let h: string;
+  try { h = new URL(url).hostname.replace(/^\[|\]$/g, "").toLowerCase(); } catch { return null; }
+  if (/^169\.254\./.test(h) || /^fe[89ab][0-9a-f]:/.test(h) || h === "fd00:ec2::254" || h === "metadata.google.internal" || h === "metadata" || h === "instance-data") {
+    return "Kip doesn't connect to that kind of address. Use the address of the AI provider or of your own server.";
+  }
+  return null;
 }
 
 // ---------- encrypted keys ----------
@@ -166,6 +200,8 @@ const NOT_CHAT = /embed|tts|whisper|dall-e|image|audio|transcri|moderation|realt
 export async function listModels(c: Omit<ModelChoice, "model">, key: string | null, fetcher: typeof fetch = fetch): Promise<string[]> {
   const id = providerId(c.provider);
   if (!id) throw new ProviderError("unknown provider", undefined, "shape");
+  const refused = c.baseURL ? refusedAddress(c.baseURL) : null;
+  if (refused) throw new ProviderError(refused, undefined, "shape");
   let ids: string[];
   if (id === "anthropic") {
     const client = new Anthropic({ apiKey: key ?? undefined, ...(c.baseURL ? { baseURL: c.baseURL } : {}), maxRetries: 1, timeout: 20_000, fetch: fetcher });
@@ -207,6 +243,8 @@ export interface TestResult { ok: boolean; tools: boolean; ms: number; model?: s
  */
 export async function testModel(c: ModelChoice, key: string | null, route: "cloud" | "local"): Promise<TestResult> {
   let models: Models;
+  const refused = c.baseURL ? refusedAddress(c.baseURL) : null;
+  if (refused) return { ok: false, tools: false, ms: 0, message: refused };
   try {
     const rc: RouteConfig = { ...backend(c, key), deciderModel: c.model };
     models = new Models(route === "local" ? { local: rc as RouteConfig & { model: string } } : { cloud: rc }, {});

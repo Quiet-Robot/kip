@@ -97,7 +97,7 @@ const lines = [
   "# Optional:",
   ...["ANTHROPIC_API_KEY", "XAI_API_KEY", "OPENAI_API_KEY", "KIP_LOCAL_MODEL_URL", "KIP_LOCAL_MODEL", "QR_API_KEY", "QR_BASE_URL", "KIP_API_TOKEN"].filter((k) => !(k in out)).map((k) => `# ${k}=`),
 ];
-writeFileSync(".env", lines.join("\n") + "\n");
+writeFileSync(".env", lines.join("\n") + "\n", { mode: 0o600 });
 try { chmodSync(".env", 0o600); } catch { /* not supported on this system */ }
 
 // ---- kip.config.json: everything that isn't secret ----
@@ -131,7 +131,8 @@ if (plugins) {
   add({ name: "documents", use: "documents", env: { DOCUMENTS_FOLDER: documents } });
   add({ name: "invoices", use: "invoices", env: { INVOICES_FOLDER: "./invoices", BUSINESS_NAME: business } });
 }
-writeFileSync("kip.config.json", JSON.stringify({ business: config.business, ...config }, null, 2) + "\n");
+writeFileSync("kip.config.json", JSON.stringify({ business: config.business, ...config }, null, 2) + "\n", { mode: 0o600 });
+try { chmodSync("kip.config.json", 0o600); } catch { /* not supported on this system */ }
 
 // ---- documents folder with one example so the first question has an answer ----
 if (!existsSync(documents)) {

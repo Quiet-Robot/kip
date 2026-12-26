@@ -11,7 +11,7 @@
     "docxtemplater": "^3.71.1",
     "exceljs": "^4.4.0",
     "imapflow": "^2.12.2",
-    "mailparser": "^3.15.0",
+    "mailparser": "^3.15.12",
     "mammoth": "^1.13.0",
     "node-ical": "^0.27.7",
     "nodemailer": "^10.6.1",

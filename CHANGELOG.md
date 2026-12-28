@@ -5,6 +5,10 @@ All notable changes to Kip are listed here. Kip follows
 
 ## Unreleased
 
+- **Small fixes in the web app.** A draft's button says "Approve" when no
+  email server is connected, since approving it then doesn't send. A note
+  links to its source only when it came from a run. Screen readers announce
+  the current page in the menu.
 - **Sign-in checks always answer "no" to a wrong guess.** The office
   password, API token, session cookie, gateway signature and webhook token
   are now compared in a way that can't fail, so some wrong guesses no longer

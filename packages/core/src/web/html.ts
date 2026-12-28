@@ -84,7 +84,7 @@ header.top{display:flex;align-items:center;gap:20px;padding:14px 20px;border-bot
 .brand svg{width:30px;height:30px;flex:none}
 nav{display:flex;gap:4px;flex-wrap:wrap}
 nav a{padding:6px 10px;border-radius:8px;text-decoration:none;color:var(--muted)}
-nav a.on,nav a:hover{background:var(--stone);color:var(--ink)}
+nav a[aria-current],nav a:hover{background:var(--stone);color:var(--ink)}
 nav .count{background:var(--signal);color:var(--on-signal);border-radius:99px;padding:0 7px;font-size:12px;font-weight:700;margin-left:4px}
 main{max-width:980px;margin:0 auto;padding:24px 16px 64px}
 h1{font-size:28px;letter-spacing:-.02em;margin:8px 0 4px}
@@ -158,7 +158,7 @@ export function page(opts: { title: string; active?: string; user?: string; wait
   return html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${opts.title} · Kip</title><link rel="icon" href="${FAVICON}"><meta name="theme-color" content="#F4CF5D">${opts.refresh ? raw(opts.live ? `<noscript><meta http-equiv="refresh" content="${opts.refresh}"></noscript>` : `<meta http-equiv="refresh" content="${opts.refresh}">`) : ""}<style>${raw(CSS)}</style></head>
 <body><a class="skip" href="#main">Skip to content</a><header class="top"><a class="brand" href="/">${LOGO} kip</a><span class="muted small">for ${opts.business}</span>
-${opts.user ? html`<nav>${nav.map(([href, label]) => html`<a href="${href}" class="${opts.active === href ? "on" : ""}">${label}${href === "/approvals" && opts.waiting ? html`<span class="count">${opts.waiting}</span>` : ""}</a>`)}</nav>
+${opts.user ? html`<nav>${nav.map(([href, label]) => html`<a href="${href}"${opts.active === href ? raw(' aria-current="page"') : ""}>${label}${href === "/approvals" && opts.waiting ? html`<span class="count">${opts.waiting}</span>` : ""}</a>`)}</nav>
 <span style="margin-left:auto" class="small muted">${opts.user} · <form method="post" action="/logout" style="display:inline"><button class="linkish">Sign out</button></form></span>` : ""}</header>
 <main id="main" tabindex="-1">${raw(accessible(body.s))}</main>${opts.live ? raw(`<script>${LIVE_SCRIPT}</script>`) : ""}</body></html>`.s;
 }

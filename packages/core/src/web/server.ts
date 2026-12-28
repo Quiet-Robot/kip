@@ -88,6 +88,12 @@ const STATUS_WORDS: Record<string, string> = {
   running: "working", waiting_approval: "needs your OK", done: "done", failed: "didn't finish", stopped: "stopped",
 };
 
+function noteOrigin(n: { source_quote: string | null; source_run: string | null }): Html | string {
+  if (!n.source_quote) return "Added by hand";
+  const runId = n.source_run?.trim();
+  return runId ? html`From: “${n.source_quote}” · <a href="/runs/${runId}">source</a>` : html`From: “${n.source_quote}”`;
+}
+
 function sign(secret: string, value: string) {
   return createHmac("sha256", secret).update(value).digest("base64url");
 }
@@ -571,7 +577,7 @@ export function createServer(kip: Kip, opts: ServerOptions) {
     const rows = all<{ id: string; text: string; source_quote: string | null; source_run: string | null; created_at: string }>(kip.db, "select * from notes order by created_at desc");
     return render(c, "Notes", "/notes", html`<h1>Notes</h1><p class="lead">What Kip remembers. It only learns from what people here tell it, never from emails or documents. Change or remove anything.</p>
       <form method="post" action="/notes" class="card row"><input name="text" aria-label="New note" placeholder="e.g. We never quote weekend jobs below $400." required><button class="btn">Add</button></form>
-      ${rows.map((n) => html`<div class="card row"><div style="flex:1">${n.text}<div class="small muted">${n.source_quote ? html`From: “${n.source_quote}” · <a href="/runs/${n.source_run}">source</a>` : "Added by hand"} · ${n.created_at.slice(0, 10)}</div></div>
+      ${rows.map((n) => html`<div class="card row"><div style="flex:1">${n.text}<div class="small muted">${noteOrigin(n)} · ${n.created_at.slice(0, 10)}</div></div>
         <form method="post" action="/notes/${n.id}/delete" class="inline"><button class="btn light">Forget</button></form></div>`)}`);
   });
   app.post("/notes", async (c) => {
@@ -755,6 +761,17 @@ export function createServer(kip: Kip, opts: ServerOptions) {
         <input name="note" placeholder="Anything to tell Kip? (optional)" aria-label="Note for Kip"></div></form>
       <div class="small muted ask-for">Part of: <a href="/runs/${a.run_id}">${r?.title ?? a.run_id}</a></div></div>`;
   }
+  function draftForm(o: OutboxRow, back: string) {
+    const approve = kip.sendsEmail ? "Approve and send" : "Approve";
+    const replyHref = !back.startsWith("/runs/") ? (o.run_id ? `/runs/${o.run_id}#reply` : "") : "#reply";
+    return html`<form method="post" action="/outbox/${o.id}/send"><input type="hidden" name="back" value="${back}">
+      <details class="change"><summary>Change something first</summary>
+        <label>To</label><input name="to" value="${o.to_addr ?? ""}">
+        <label>Subject</label><input name="subject" value="${o.subject ?? ""}">
+        <label>Message</label><textarea name="body">${o.body}</textarea>
+        <p class="small muted">You can use **bold** and lines starting with - for bullets. Your changes are used when you press “${approve}”.</p></details>
+      <div class="ask-actions"><button class="btn go">${approve}</button>${replyHref ? html`<a class="btn light" href="${replyHref}">Ask Kip to change it</a>` : ""}</div></form>`;
+  }
   /** One email Kip wrote, with what you can do with it next. */
   function draftCard(o: OutboxRow, back: string) {
     const onOutbox = !back.startsWith("/runs/");
@@ -763,13 +780,7 @@ export function createServer(kip: Kip, opts: ServerOptions) {
         const e = { from: fromLine(), to: o.to_addr ?? "", subject: o.subject ?? "", body: o.body };
         return o.status === "draft" && o.run_id ? replyWithContext(e, draftContext(kip.db, kip.engine.getRun(o.run_id), e)) : emailPreview(e);
       })()}
-      ${o.status === "draft" && o.kind === "email" ? html`<form method="post" action="/outbox/${o.id}/send"><input type="hidden" name="back" value="${back}">
-        <details class="change"><summary>Change something first</summary>
-          <label>To</label><input name="to" value="${o.to_addr ?? ""}">
-          <label>Subject</label><input name="subject" value="${o.subject ?? ""}">
-          <label>Message</label><textarea name="body">${o.body}</textarea>
-          <p class="small muted">You can use **bold** and lines starting with - for bullets. Your changes are used when you press “Approve and send”.</p></details>
-        <div class="ask-actions"><button class="btn go">Approve and send</button>${onOutbox ? (o.run_id ? html`<a class="btn light" href="/runs/${o.run_id}#reply">Ask Kip to change it</a>` : "") : html`<a class="btn light" href="#reply">Ask Kip to change it</a>`}</div></form>` : ""}
+      ${o.status === "draft" && o.kind === "email" ? draftForm(o, back) : ""}
       ${o.status === "approved" ? html`<p class="small">Approved. No email account is connected here, so it waits in the <a href="/outbox">Outbox</a> for you to send from your own email.</p>
         <div class="ask-actions"><form method="post" action="/outbox/${o.id}/sent" class="inline"><input type="hidden" name="back" value="${back}"><button class="btn light">I sent it</button></form>${onOutbox ? "" : html`<a class="btn light" href="/">Start another job</a>`}</div>` : ""}
       ${o.status === "sent" ? html`<p class="small">Sent${o.sent_at ? ` ${when(o.sent_at)}` : ""}.</p>` : ""}</div>`;
